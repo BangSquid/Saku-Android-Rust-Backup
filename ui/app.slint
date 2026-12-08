@@ -1,0 +1,3162 @@
+import { ScrollView } from "std-widgets.slint";
+import {
+    Theme,
+    GoalItem,
+    ActivityItem,
+    SavingDay,
+    BadgeItem,
+    GoalChoice,
+    GoalShareItem,
+    RecurringPlanItem,
+    WalletStatItem,
+    BackupItem,
+} from "theme.slint";
+import {
+    GoalCategoryIcon,
+    BadgeArtwork,
+    SakuButton,
+    SakuChip,
+    SakuInput,
+    SakuSwitch,
+    SakuCard,
+    ToastBanner,
+    ShimmerProgressBar,
+    PageTransition,
+    SakuSegmentedBar,
+} from "components.slint";
+import { SakuMascot } from "mascot.slint";
+import {
+    QuickActionSheet,
+    DepositDialog,
+    WithdrawDialog,
+    TransferDialog,
+    GoalFormDialog,
+    RecurringPlanDialog,
+    PinSetupDialog,
+    PinLockOverlay,
+    ConfirmDialog,
+} from "dialogs.slint";
+
+export {
+    Theme,
+    GoalItem,
+    ActivityItem,
+    SavingDay,
+    BadgeItem,
+    GoalChoice,
+    GoalShareItem,
+    RecurringPlanItem,
+    WalletStatItem,
+    BackupItem,
+}
+
+export component MainWindow inherits Window {
+    title: "Saku — Teman Nabung";
+    preferred-width: 400px;
+    preferred-height: 844px;
+    min-width: 360px;
+    min-height: 640px;
+    background: Theme.page;
+    forward-focus: root_focus;
+
+    // Navigation & global UI state
+    in-out property <int> active_tab: 0;
+    in-out property <int> goal_subtab: 0; // 0: Aktif, 1: Rencana, 2: Arsip
+    in-out property <int> history_subtab: 0; // 0: Riwayat, 1: Statistik, 2: Lencana
+    in-out property <int> goal_filter: 0; // 0: Semua, 1: Berjalan, 2: Tercapai
+    in-out property <int> history_filter: 0; // 0: Semua, 1: Setor, 2: Pakai, 3: Pindah
+    in-out property <int> history_period: 0; // 0: Semua, 1: 7 Hari, 2: Bulan Ini, 3: 90 Hari
+    in-out property <string> history_search: "";
+    in-out property <float> startup_progress: 0.0;
+
+    // Profile & preferences
+    in-out property <string> profile_name: "Agil";
+    in-out property <string> profile_draft: "Agil";
+    in-out property <int> avatar_index: 0;
+    in-out property <bool> hide_balances: false;
+    in-out property <string> daily_mission_draft: "10000";
+    in-out property <string> greeting_text: "Hai, Agil!";
+
+    // Hero & mascot state
+    in-out property <string> total_text: "Rp 0";
+    in-out property <int> mascot_level: 1;
+    in-out property <string> mascot_level_label: "Lv. 1 · Tunas Kecil";
+    in-out property <string> mascot_next_text: "Rp 50rb lagi ke Kuncup Ceria 🌱";
+    in-out property <int> level_progress: 0;
+    in-out property <bool> mascot_levelup: false;
+    in-out property <int> mascot_mood: 0; // 0: normal, 1: excited, 2: love, 3: sleepy
+    in-out property <bool> mascot_poke_hop: false;
+    in-out property <bool> streak_active: false;
+    in-out property <string> mascot_quote: "Tap aku atau sisihkan Rp5.000 hari ini ya!";
+
+    // Summary stats & daily mission
+    in-out property <string> monthly_net_text: "Rp 0";
+    in-out property <string> monthly_inflow_text: "Rp 0";
+    in-out property <string> monthly_outflow_text: "Rp 0";
+    in-out property <string> goal_count_label: "0 target";
+    in-out property <string> goal_status_sub: "Mulai impian pertamamu";
+    in-out property <string> goal_overview_text: "Rp 0 terkumpul";
+    in-out property <int> overall_progress: 0;
+    in-out property <string> streak_text: "Mulai yuk!";
+    in-out property <string> best_streak_text: "0 hari";
+    in-out property <string> deposit_count_text: "0 transaksi";
+    in-out property <string> average_deposit_text: "Rp 0";
+    in-out property <string> largest_deposit_text: "Rp 0";
+    in-out property <string> lifetime_saved_text: "Rp 0";
+    in-out property <string> retention_text: "0%";
+    in-out property <int> archived_goal_count: 0;
+    in-out property <int> due_plan_count: 0;
+
+    in-out property <string> today_saved_text: "Rp 0";
+    in-out property <string> daily_mission_target_text: "Rp 10.000";
+    in-out property <int> daily_mission_progress: 0;
+    in-out property <bool> daily_mission_done: false;
+    in-out property <int> daily_mission_remaining_raw: 10000;
+
+    // Weekly rhythm & selected day
+    in-out property <int> selected_week_day: 0;
+    in-out property <string> week_saved_text: "0 hari nabung";
+    in-out property <string> selected_day_detail: "Tap hari untuk lihat setoran";
+
+    // Badges
+    in-out property <string> badges_summary_text: "0 / 8 lencana terbuka";
+
+    // Flags & models
+    in-out property <bool> has_goals: false;
+    in-out property <bool> can_transfer: false;
+    in-out property <bool> has_activity: false;
+    in-out property <bool> has_filtered_goals: false;
+    in-out property <bool> has_filtered_activity: false;
+    in-out property <bool> has_due_plans: false;
+    in-out property <bool> has_plans: false;
+    in-out property <bool> has_archived_goals: false;
+    in-out property <bool> has_wallets: false;
+    in-out property <bool> has_backups: false;
+    in-out property <[GoalItem]> featured_goals: [];
+    in-out property <[GoalItem]> goals: [];
+    in-out property <[GoalItem]> archived_goals: [];
+    in-out property <[ActivityItem]> recent_activities: [];
+    in-out property <[ActivityItem]> activities: [];
+    in-out property <[SavingDay]> week_days: [];
+    in-out property <[BadgeItem]> badges: [];
+    in-out property <[GoalChoice]> goal_choices: [];
+    in-out property <[GoalShareItem]> goal_shares: [];
+    in-out property <[RecurringPlanItem]> due_plans: [];
+    in-out property <[RecurringPlanItem]> recurring_plans: [];
+    in-out property <[WalletStatItem]> wallet_stats: [];
+    in-out property <[BackupItem]> backups: [];
+
+    // Security lock & PIN state
+    in-out property <bool> has_pin: false;
+    in-out property <bool> is_locked: false;
+    in-out property <int> pin_input_len: 0;
+    in-out property <string> pin_lock_error: "";
+
+    // Toast notification
+    in-out property <bool> toast_visible: false;
+    in-out property <string> toast_message: "";
+    in-out property <int> toast_kind: 0;
+
+    // Modal visibility & form state
+    in-out property <bool> show_quick_sheet: false;
+    in-out property <bool> show_save_dialog: false;
+    in-out property <bool> show_withdraw_dialog: false;
+    in-out property <bool> show_transfer_dialog: false;
+    in-out property <bool> show_goal_dialog: false;
+    in-out property <bool> show_plan_dialog: false;
+    in-out property <bool> show_pin_setup_dialog: false;
+    in-out property <bool> show_confirm_dialog: false;
+
+    in-out property <int> selected_goal_index: 0;
+    in-out property <int> selected_wallet_index: 0;
+    in-out property <int> transfer_from_index: 0;
+    in-out property <int> transfer_to_index: 1;
+    in-out property <bool> transfer_from_locked: false;
+    in-out property <string> selected_goal_remaining_str: "0";
+    in-out property <string> selected_goal_saved_str: "0";
+    in-out property <string> transfer_25_str: "0";
+    in-out property <string> transfer_50_str: "0";
+    in-out property <string> transfer_all_str: "0";
+    in-out property <bool> selected_is_locked: false;
+
+    in-out property <string> deposit_amount: "";
+    in-out property <string> deposit_note: "";
+    in-out property <string> amount_preview: "";
+    in-out property <string> form_error: "";
+
+    in-out property <bool> goal_form_editing: false;
+    in-out property <int> editing_goal_id: 0;
+    in-out property <string> goal_name: "";
+    in-out property <string> goal_target: "";
+    in-out property <int> goal_icon_id: 0;
+    in-out property <int> goal_accent_index: 0;
+    in-out property <int> goal_deadline_choice: 0;
+
+    in-out property <string> plan_name: "";
+    in-out property <string> plan_amount: "";
+    in-out property <int> plan_freq_index: 1;
+    in-out property <bool> plan_due_now: true;
+
+    in-out property <string> pin_current: "";
+    in-out property <string> pin_new: "";
+    in-out property <string> pin_confirm: "";
+
+    in-out property <string> confirm_title: "";
+    in-out property <string> confirm_message: "";
+    in-out property <string> confirm_button_label: "Ya";
+    in-out property <bool> confirm_destructive: true;
+
+    // Callbacks to Rust controller
+    callback poke_mascot();
+    callback toggle_dark_mode();
+    callback select_theme(int);
+    callback toggle_privacy();
+    callback save_motion_preference(bool);
+    callback set_anim_tier(int);
+    callback save_profile(string);
+    callback select_avatar(int);
+    callback save_daily_mission(string);
+
+    callback open_quick_action();
+    callback open_save_dialog(int);
+    callback open_mission_deposit();
+    callback open_withdraw_dialog(int);
+    callback open_transfer_dialog();
+    callback open_create_goal_dialog();
+    callback open_edit_goal_dialog(int);
+    callback open_plan_dialog();
+    callback open_pin_setup_dialog();
+    callback create_starter_goal(string, string, int, int);
+
+    callback save_deposit();
+    callback save_withdrawal();
+    callback save_transfer();
+    callback submit_goal_form();
+    callback goal_deadline_changed(int);
+    callback toggle_pin_goal(int);
+    callback toggle_lock_goal(int);
+    callback toggle_archive_goal(int);
+
+    callback save_recurring_plan();
+    callback execute_recurring_plan(int);
+    callback skip_recurring_plan(int);
+    callback toggle_recurring_plan(int);
+    callback request_delete_plan(int);
+
+    callback save_pin_setup();
+    callback disable_pin_setup();
+    callback pin_digit(string);
+    callback pin_backspace();
+    callback pin_clear();
+    callback pin_submit();
+    callback lock_app_now();
+
+    callback request_delete_goal(int);
+    callback request_delete_entry(int);
+    callback request_reset_data();
+    callback request_load_demo();
+    callback request_restore_backup(string);
+    callback confirm_action();
+
+    callback set_goal_subtab(int);
+    callback set_goal_filter(int);
+    callback set_history_filter(int);
+    callback set_history_period(int);
+    callback set_history_search(string);
+    callback set_history_subtab(int);
+    callback select_week_day(int);
+    callback update_amount_preview(string);
+    callback select_deposit_goal(int);
+    callback select_transfer_from(int);
+    callback select_transfer_to(int);
+    callback export_backup();
+    callback export_csv();
+    callback refresh_backups();
+
+    animate startup_progress {
+        duration: 480ms;
+        easing: ease-out;
+    }
+
+    in-out property <float> nav_direction: 1.0;
+    in-out property <float> goal_subtab_dir: 1.0;
+    in-out property <float> history_subtab_dir: 1.0;
+
+    private property <bool> any_modal_open: root.show_quick_sheet
+        || root.show_save_dialog
+        || root.show_withdraw_dialog
+        || root.show_transfer_dialog
+        || root.show_goal_dialog
+        || root.show_plan_dialog
+        || root.show_pin_setup_dialog
+        || root.show_confirm_dialog;
+    private property <bool> hero_idle_active: root.active_tab == 0
+        && !root.any_modal_open
+        && !root.is_locked
+        && root.virtual-keyboard-size.height <= 0px;
+    private property <bool> ambient_on: Theme.rich_animations && root.hero_idle_active;
+
+    private property <float> ambient_slow: root.ambient_on ? (mod(animation-tick(), 8.0s) / 8.0s) : 0.0;
+    private property <float> ambient_med: root.ambient_on ? (mod(animation-tick(), 4.2s) / 4.2s) : 0.0;
+    private property <float> ambient_fast: root.ambient_on ? (mod(animation-tick(), 2.2s) / 2.2s) : 0.0;
+    private property <bool> keyboard_was_open: false;
+
+    changed virtual-keyboard-size => {
+        if (root.virtual-keyboard-size.height > 0px) {
+            root.keyboard_was_open = true;
+        } else if (root.keyboard_was_open) {
+            root.keyboard_was_open = false;
+            root_focus.focus();
+        }
+    }
+
+    function dismiss_keyboard() {
+        Theme.dismiss_soft_keyboard();
+        root_focus.focus();
+    }
+
+    function navigate(tab_index: int) {
+        if (root.active_tab != tab_index) {
+            root.nav_direction = tab_index > root.active_tab ? 1.0 : -1.0;
+            root.dismiss_keyboard();
+            main_scroll.content-y = 0px;
+            root.active_tab = tab_index;
+        }
+    }
+
+    function switch_goal_subtab(idx: int) {
+        if (root.goal_subtab != idx) {
+            root.goal_subtab_dir = idx > root.goal_subtab ? 1.0 : -1.0;
+            root.dismiss_keyboard();
+            root.set_goal_subtab(idx);
+        }
+    }
+
+    function switch_history_subtab(idx: int) {
+        if (root.history_subtab != idx) {
+            root.history_subtab_dir = idx > root.history_subtab ? 1.0 : -1.0;
+            root.dismiss_keyboard();
+            root.set_history_subtab(idx);
+        }
+    }
+
+    root_focus := FocusScope {
+        width: 100%;
+        height: 100%;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (root.is_locked) {
+                if (event.text == "0" || event.text == "1" || event.text == "2" || event.text == "3" || event.text == "4"
+                    || event.text == "5" || event.text == "6" || event.text == "7" || event.text == "8" || event.text == "9") {
+                    root.pin_digit(event.text);
+                    return accept;
+                }
+                if (event.text == Key.Backspace) {
+                    root.pin_backspace();
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    if (root.pin_input_len >= 4) {
+                        root.pin_submit();
+                    }
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    root.pin_clear();
+                    return accept;
+                }
+                if (event.text == Key.Back) {
+                    return reject;
+                }
+                return reject;
+            }
+            if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.show_confirm_dialog) {
+                    root.show_confirm_dialog = false;
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_pin_setup_dialog) {
+                    root.show_pin_setup_dialog = false;
+                    root.pin_current = "";
+                    root.pin_new = "";
+                    root.pin_confirm = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_plan_dialog) {
+                    root.show_plan_dialog = false;
+                    root.amount_preview = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_goal_dialog) {
+                    root.show_goal_dialog = false;
+                    root.amount_preview = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_transfer_dialog) {
+                    root.show_transfer_dialog = false;
+                    root.deposit_amount = "";
+                    root.deposit_note = "";
+                    root.amount_preview = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_withdraw_dialog) {
+                    root.show_withdraw_dialog = false;
+                    root.deposit_amount = "";
+                    root.deposit_note = "";
+                    root.amount_preview = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_save_dialog) {
+                    root.show_save_dialog = false;
+                    root.deposit_amount = "";
+                    root.deposit_note = "";
+                    root.amount_preview = "";
+                    root.form_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_quick_sheet) {
+                    root.show_quick_sheet = false;
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.active_tab != 0) {
+                    root.navigate(0);
+                    return accept;
+                }
+                return reject;
+            }
+            return reject;
+        }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        y: (1.0 - root.startup_progress) * 20px;
+        opacity: root.startup_progress;
+        background: Theme.page;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            // TOP HEADER (respects Android status bar & display cutout safe-area)
+            Rectangle {
+                height: 66px + root.safe-area-insets.top;
+                background: Theme.page;
+
+                HorizontalLayout {
+                    y: root.safe-area-insets.top;
+                    height: 66px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        y: (parent.height - self.height) / 2 + sin(360deg * root.ambient_med) * 1.4px;
+                        border-radius: 20px;
+                        background: hdr_mascot_t.pressed ? Theme.accent_soft : Theme.surface_warm;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        animate background { duration: Theme.animations_enabled ? 110ms : 1ms; }
+                        Image {
+                            x: 3px;
+                            y: 3px;
+                            width: 34px;
+                            height: 34px;
+                            source: @image-url("assets/saku-sunflower.svg");
+                            image-fit: contain;
+                        }
+                        hdr_mascot_t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.poke_mascot(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: "Saku";
+                            color: Theme.text_primary;
+                            font-size: 20px;
+                            font-weight: 800;
+                        }
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3px;
+                                background: Theme.income_text;
+                                opacity: Theme.animations_enabled ? (0.45 + 0.55 * abs(sin(180deg * root.ambient_fast))) : 0.9;
+                            }
+                            Text {
+                                text: "TEMAN NABUNG HARIAN";
+                                color: Theme.text_muted;
+                                font-size: 9px;
+                                font-weight: 700;
+                                letter-spacing: 0.9px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Quick lock button when PIN is enabled
+                    if (root.has_pin): Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 21px;
+                        background: lock_hdr_t.pressed ? Theme.surface_warm : Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image {
+                            x: 12px;
+                            y: 12px;
+                            width: 18px;
+                            height: 18px;
+                            source: @image-url("assets/ui-lock.svg");
+                            colorize: Theme.accent;
+                            image-fit: contain;
+                        }
+                        lock_hdr_t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.lock_app_now(); }
+                        }
+                    }
+
+                    // Privacy toggle
+                    Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 21px;
+                        background: priv_touch.pressed ? Theme.surface_warm : Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image {
+                            x: 12px;
+                            y: 12px;
+                            width: 18px;
+                            height: 18px;
+                            source: root.hide_balances ? @image-url("assets/ui-eye-off.svg") : @image-url("assets/ui-eye.svg");
+                            colorize: Theme.text_body;
+                            image-fit: contain;
+                        }
+                        priv_touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle_privacy(); }
+                        }
+                    }
+
+                    // Dark / light toggle
+                    Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 21px;
+                        background: dm_touch.pressed ? Theme.surface_warm : Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image {
+                            x: 12px;
+                            y: 12px;
+                            width: 18px;
+                            height: 18px;
+                            source: Theme.dark_mode ? @image-url("assets/ui-sun.svg") : @image-url("assets/ui-moon.svg");
+                            colorize: Theme.accent;
+                            image-fit: contain;
+                        }
+                        dm_touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle_dark_mode(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: Theme.border;
+                    opacity: 0.45;
+                }
+            }
+
+            // MAIN SCROLL AREA
+            main_scroll := ScrollView {
+                vertical-stretch: 1;
+                mouse-drag-pan-enabled: true;
+
+                VerticalLayout {
+                    width: main_scroll.visible-width;
+                    alignment: start;
+
+                    // ==========================================
+                    // TAB 0: BERANDA
+                    // ==========================================
+                    if (root.active_tab == 0): PageTransition {
+                        slide_dir: root.nav_direction;
+                        pad_x: 18px;
+                        pad_top: 6px;
+                        pad_bottom: 22px;
+                        item_spacing: 13px;
+
+                        // Greeting
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text {
+                                text: root.greeting_text;
+                                color: Theme.text_primary;
+                                font-size: 23px;
+                                font-weight: 800;
+                            }
+                            Text {
+                                text: "Sedikit demi sedikit, impianmu makin dekat.";
+                                color: Theme.text_muted;
+                                font-size: 12px;
+                            }
+                        }
+
+                        // INTERACTIVE HERO CARD ("Istana Saku")
+                        Rectangle {
+                            height: 214px;
+                            border-radius: 26px;
+                            background: @linear-gradient(155deg, Theme.hero_top 0%, Theme.hero_bottom 100%);
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            drop-shadow-color: Theme.hero_shadow;
+                            drop-shadow-blur: 0px;
+                            drop-shadow-offset-x: 2px;
+                            drop-shadow-offset-y: 5px;
+                            clip: true;
+
+                            // Sky sun (with breathing halo) or crescent moon + twinkling stars
+                            Rectangle {
+                                x: 20px;
+                                y: 1px;
+                                width: parent.width - 40px;
+                                height: 1.5px;
+                                border-radius: 1px;
+                                background: Theme.dark_mode ? #ffffff18 : #ffffff75;
+                            }
+                            if (!Theme.dark_mode): Rectangle {
+                                private property <length> halo_pad: Theme.animations_enabled ? (sin(360deg * root.ambient_fast) * 4px) : 0px;
+                                x: parent.width - 80px - halo_pad / 2;
+                                y: 10px - halo_pad / 2;
+                                width: 54px + halo_pad;
+                                height: 54px + halo_pad;
+                                border-radius: self.width / 2;
+                                background: #ffdf8040;
+                            }
+                            if (!Theme.dark_mode): Rectangle {
+                                x: parent.width - 74px;
+                                y: 16px;
+                                width: 42px;
+                                height: 42px;
+                                border-radius: 21px;
+                                background: #ffdf80;
+                            }
+                            if (Theme.dark_mode): Rectangle {
+                                x: parent.width - 77px;
+                                y: 9px;
+                                width: 46px;
+                                height: 46px;
+                                border-radius: 23px;
+                                background: #ffe49c24;
+                                opacity: Theme.animations_enabled ? (0.55 + 0.45 * abs(sin(180deg * root.ambient_fast))) : 0.7;
+                            }
+                            if (Theme.dark_mode): Rectangle {
+                                x: parent.width - 70px;
+                                y: 16px;
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: #ffe49c;
+                                Rectangle {
+                                    x: 10px;
+                                    y: -3px;
+                                    width: 26px;
+                                    height: 26px;
+                                    border-radius: 13px;
+                                    background: Theme.hero_top;
+                                }
+                            }
+                            if (Theme.dark_mode): Rectangle { x: parent.width - 118px; y: 22px; width: 5px; height: 5px; border-radius: 2.5px; background: #fff3c4; opacity: Theme.rich_animations ? (0.3 + 0.7 * abs(sin(180deg * root.ambient_fast))) : 0.9; }
+                            if (Theme.dark_mode): Rectangle { x: parent.width - 26px; y: 36px; width: 4px; height: 4px; border-radius: 2px; background: #fff3c4; opacity: Theme.rich_animations ? (0.3 + 0.7 * abs(cos(180deg * root.ambient_fast))) : 0.9; }
+                            if (Theme.dark_mode): Rectangle { x: parent.width - 146px; y: 42px; width: 4px; height: 4px; border-radius: 2px; background: #fff3c4; opacity: Theme.rich_animations ? (0.25 + 0.75 * abs(sin(180deg * root.ambient_med))) : 0.85; }
+                            if (Theme.dark_mode): Rectangle { x: 185px; y: 18px; width: 3px; height: 3px; border-radius: 1.5px; background: #fff3c4; opacity: Theme.rich_animations ? (0.3 + 0.7 * abs(cos(180deg * root.ambient_med))) : 0.8; }
+
+                            // 3 Floating Ambient Golden Motes (Penuh tier)
+                            if (Theme.rich_animations): Rectangle {
+                                x: parent.width - 155px + sin(360deg * root.ambient_med) * 6px;
+                                y: 160px - root.ambient_slow * 130px;
+                                width: 5px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: #fff5cc;
+                                opacity: 0.45 * sin(180deg * root.ambient_slow);
+                            }
+                            if (Theme.rich_animations): Rectangle {
+                                x: parent.width - 36px + cos(360deg * root.ambient_med) * 5px;
+                                y: 170px - mod(root.ambient_slow + 0.45, 1.0) * 135px;
+                                width: 4px;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #fff5cc;
+                                opacity: 0.4 * sin(180deg * mod(root.ambient_slow + 0.45, 1.0));
+                            }
+                            if (Theme.rich_animations): Rectangle {
+                                x: 160px + sin(360deg * root.ambient_fast) * 4px;
+                                y: 155px - mod(root.ambient_slow + 0.72, 1.0) * 115px;
+                                width: 4px;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #fff5cc;
+                                opacity: 0.35 * sin(180deg * mod(root.ambient_slow + 0.72, 1.0));
+                            }
+
+                            // Decorative 2.5D Parallax Drifting Clouds
+                            Rectangle { x: -16px + sin(360deg * root.ambient_slow) * 8px; y: 180px; width: 138px; height: 46px; border-radius: 23px; background: Theme.hero_cloud; }
+                            Rectangle { x: 24px + sin(360deg * root.ambient_slow) * 11px; y: 168px; width: 66px; height: 38px; border-radius: 19px; background: Theme.hero_cloud; }
+                            Rectangle { x: parent.width - 134px - sin(360deg * root.ambient_slow) * 9px; y: 178px; width: 156px; height: 48px; border-radius: 24px; background: Theme.hero_cloud; }
+                            Rectangle { x: parent.width - 84px - sin(360deg * root.ambient_slow) * 12px; y: 165px; width: 68px; height: 38px; border-radius: 19px; background: Theme.hero_cloud; }
+
+                            // Articulated 60 FPS Mascot Rig
+                            SakuMascot {
+                                x: parent.width - 150px;
+                                y: 24px;
+                                active: root.hero_idle_active;
+                                level: root.mascot_level;
+                                mood: root.mascot_mood;
+                                levelup: root.mascot_levelup;
+                                poke_hop: root.mascot_poke_hop;
+                                poked => { root.poke_mascot(); }
+                            }
+
+                            // Left text column
+                            VerticalLayout {
+                                x: 18px;
+                                y: 16px;
+                                width: parent.width - 156px;
+                                alignment: start;
+                                spacing: 6px;
+
+                                Text {
+                                    text: "TOTAL TABUNGANMU";
+                                    color: Theme.hero_subtext;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    letter-spacing: 0.9px;
+                                }
+                                Text {
+                                    text: root.total_text;
+                                    color: Theme.hero_text;
+                                    font-size: 25px;
+                                    font-weight: 800;
+                                    overflow: elide;
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: Theme.surface;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text {
+                                                text: root.mascot_levelup ? "LEVEL UP! ✨" : root.mascot_level_label;
+                                                color: Theme.accent;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                ShimmerProgressBar {
+                                    bar_height: 7px;
+                                    progress: root.level_progress;
+                                    fill_color: Theme.accent;
+                                    track_color: #ffffff66;
+                                    active: root.hero_idle_active;
+                                }
+                                Text {
+                                    text: root.mascot_next_text;
+                                    color: Theme.hero_subtext;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                            }
+
+                            // Mascot speech bubble pill at bottom
+                            Rectangle {
+                                x: 14px;
+                                y: parent.height - 34px;
+                                width: parent.width - 28px;
+                                height: 24px;
+                                border-radius: 12px;
+                                background: quote_t.pressed ? Theme.surface_warm : Theme.surface;
+                                opacity: 0.95;
+                                animate background { duration: Theme.animations_enabled ? 110ms : 1ms; }
+                                Text {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height;
+                                    text: "“" + root.mascot_quote + "”";
+                                    color: Theme.text_body;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                quote_t := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.poke_mascot(); }
+                                }
+                            }
+                        }
+
+                        // QUICK ACTION PILLS
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SakuButton {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                label: "Setor";
+                                font_size: 11px;
+                                has_icon: true;
+                                icon: @image-url("assets/ui-plus.svg");
+                                bg: Theme.income_bg;
+                                bg_pressed: Theme.border;
+                                shadow_color: Theme.income_text;
+                                text_color: Theme.income_text;
+                                clicked => {
+                                    if (root.has_goals) { root.open_save_dialog(0); }
+                                    else { root.open_create_goal_dialog(); }
+                                }
+                            }
+                            SakuButton {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                label: "Pakai";
+                                font_size: 11px;
+                                has_icon: true;
+                                icon: @image-url("assets/ui-minus.svg");
+                                enabled: root.has_goals;
+                                bg: Theme.expense_bg;
+                                bg_pressed: Theme.border;
+                                shadow_color: Theme.expense_text;
+                                text_color: Theme.expense_text;
+                                clicked => { root.open_withdraw_dialog(0); }
+                            }
+                            SakuButton {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                label: "Pindah";
+                                font_size: 11px;
+                                has_icon: true;
+                                icon: @image-url("assets/ui-transfer.svg");
+                                enabled: root.can_transfer;
+                                bg: Theme.transfer_bg;
+                                bg_pressed: Theme.border;
+                                shadow_color: Theme.transfer_text;
+                                text_color: Theme.transfer_text;
+                                clicked => { root.open_transfer_dialog(); }
+                            }
+                        }
+
+                        // DAILY MISSION CARD
+                        SakuCard {
+                            bg: Theme.surface_warm;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 9px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 14px;
+                                        background: Theme.surface;
+                                        if (root.daily_mission_done): Rectangle {
+                                            x: -2px;
+                                            y: -2px;
+                                            width: 44px;
+                                            height: 44px;
+                                            border-radius: 16px;
+                                            border-width: 2px;
+                                            border-color: Theme.primary_btn;
+                                            opacity: Theme.animations_enabled ? (0.35 + 0.55 * abs(sin(180deg * root.ambient_fast))) : 0.7;
+                                        }
+                                        Image {
+                                            x: 7px;
+                                            y: 7px + (Theme.animations_enabled ? sin(360deg * root.ambient_med) * 1.6px : 0px);
+                                            width: 26px;
+                                            height: 26px;
+                                            source: root.daily_mission_done ? @image-url("assets/badge-trophy.svg") : @image-url("assets/badge-sprout.svg");
+                                            image-fit: contain;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: root.daily_mission_done ? "Misi hari ini tuntas! ✨" : "Misi nabung hari ini";
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                        }
+                                        Text {
+                                            text: root.today_saved_text + " / " + root.daily_mission_target_text;
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                    // Streak pill
+                                    Rectangle {
+                                        height: 28px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 14px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 9px;
+                                            spacing: 4px;
+                                            alignment: center;
+                                            Image {
+                                                width: 15px;
+                                                height: 15px;
+                                                y: (parent.height - self.height) / 2 - (root.streak_active && Theme.animations_enabled ? abs(sin(180deg * root.ambient_fast)) * 2.2px : 0px);
+                                                source: @image-url("assets/badge-flame.svg");
+                                                image-fit: contain;
+                                            }
+                                            Text {
+                                                text: root.streak_text;
+                                                color: Theme.accent;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                // Mission progress + quick CTA
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    ShimmerProgressBar {
+                                        horizontal-stretch: 1;
+                                        y: (parent.height - self.height) / 2;
+                                        bar_height: 8px;
+                                        progress: root.daily_mission_progress;
+                                        fill_color: root.daily_mission_done ? Theme.income_text : Theme.accent;
+                                        track_color: Theme.surface;
+                                        active: root.hero_idle_active;
+                                    }
+                                    SakuButton {
+                                        width: 82px;
+                                        height: 32px;
+                                        font_size: 11px;
+                                        label: root.has_goals ? (root.daily_mission_done ? "+ Lagi" : "Nabung!") : "Mulai";
+                                        clicked => {
+                                            if (root.has_goals) {
+                                                root.open_mission_deposit();
+                                            } else {
+                                                root.open_create_goal_dialog();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // DUE RECURRING PLANS REMINDER CARD
+                        if (root.has_due_plans): SakuCard {
+                            bg: Theme.surface;
+                            card_border: Theme.accent;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 9px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Image { width: 16px; height: 16px; y: (parent.height - self.height) / 2; source: @image-url("assets/ui-calendar.svg"); colorize: Theme.accent; }
+                                    Text { horizontal-stretch: 1; text: "JADWAL NABUNG JATUH TEMPO (" + root.due_plan_count + ")"; color: Theme.accent; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; vertical-alignment: center; }
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: kelola_t.pressed ? Theme.surface_warm : Theme.surface_soft;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text {
+                                                text: "Kelola →";
+                                                color: Theme.accent;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        kelola_t := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.switch_goal_subtab(1);
+                                                root.navigate(1);
+                                            }
+                                        }
+                                    }
+                                }
+                                for plan in root.due_plans: Rectangle {
+                                    border-radius: 14px;
+                                    background: Theme.surface_warm;
+                                    VerticalLayout {
+                                        padding: 11px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 9px;
+                                            GoalCategoryIcon { icon_id: plan.icon_id; icon_size: 26px; y: (parent.height - self.height) / 2; }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+                                                Text { text: plan.name + " · " + plan.amount_text; color: Theme.text_primary; font-size: 12px; font-weight: 800; wrap: word-wrap; }
+                                                Text { text: plan.goal_name + " · " + plan.due_text; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            SakuButton {
+                                                horizontal-stretch: 1;
+                                                height: 34px;
+                                                font_size: 11px;
+                                                label: "Setor Sekarang";
+                                                clicked => { root.execute_recurring_plan(plan.id); }
+                                            }
+                                            SakuButton {
+                                                width: 84px;
+                                                height: 34px;
+                                                font_size: 11px;
+                                                label: "Lewati";
+                                                has_shadow: false;
+                                                bg: Theme.surface;
+                                                bg_pressed: Theme.border;
+                                                text_color: Theme.text_muted;
+                                                clicked => { root.skip_recurring_plan(plan.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2-COLUMN STAT CARDS
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SakuCard {
+                                horizontal-stretch: 1;
+                                bg: stat_net_t.pressed ? Theme.border : Theme.surface_tint;
+                                soft_shadow: !stat_net_t.pressed;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 9px;
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 17px;
+                                        background: Theme.surface;
+                                        Image { x: 6px; y: 6px; width: 22px; height: 22px; source: @image-url("assets/badge-sprout.svg"); image-fit: contain; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: root.monthly_net_text; color: Theme.text_primary; font-size: 13px; font-weight: 800; overflow: elide; }
+                                        Text { text: "Net bulan ini →"; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+                                    }
+                                }
+                                stat_net_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(2); } }
+                            }
+                            SakuCard {
+                                horizontal-stretch: 1;
+                                bg: stat_goal_t.pressed ? Theme.border : Theme.accent_soft;
+                                soft_shadow: !stat_goal_t.pressed;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 9px;
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 17px;
+                                        background: Theme.surface;
+                                        Image { x: 6px; y: 6px; width: 22px; height: 22px; source: @image-url("assets/badge-trophy.svg"); image-fit: contain; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: root.goal_count_label; color: Theme.text_primary; font-size: 13px; font-weight: 800; overflow: elide; }
+                                        Text { text: root.goal_status_sub; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+                                    }
+                                }
+                                stat_goal_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(1); } }
+                            }
+                        }
+
+                        // INTERACTIVE WEEKLY RHYTHM CARD
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    Text { text: "Ritme minggu ini"; color: Theme.text_primary; font-size: 13px; font-weight: 800; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.selected_day_detail; color: Theme.accent; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 6px;
+                                    for day[idx] in root.week_days: Rectangle {
+                                        min-width: 0px;
+                                        preferred-width: 0px;
+                                        horizontal-stretch: 1;
+                                        height: 68px;
+                                        border-radius: 14px;
+                                        background: root.selected_week_day == idx ? Theme.accent_soft : (wday_t.pressed ? Theme.surface_soft : transparent);
+                                        border-width: root.selected_week_day == idx ? 1.2px : 0px;
+                                        border-color: Theme.accent;
+                                        animate background { duration: Theme.animations_enabled ? 140ms : 1ms; }
+
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 18px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: 6px;
+                                            border-radius: 4px;
+                                            background: Theme.track;
+                                            clip: true;
+                                            Rectangle {
+                                                x: 0px;
+                                                y: parent.height - self.height;
+                                                width: parent.width;
+                                                height: day.saved ? max(5px, parent.height * day.bar_percent / 100) : 0px;
+                                                border-radius: 4px;
+                                                background: day.is_today ? Theme.accent : Theme.income_text;
+                                                animate height { duration: Theme.animations_enabled ? 280ms : 1ms; easing: ease-out; }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: 28px;
+                                            border-radius: 11px;
+                                            background: day.saved ? Theme.income_text : day.is_today ? Theme.surface_warm : Theme.track;
+                                            border-width: day.is_today && !day.saved ? 1.5px : 0px;
+                                            border-color: Theme.accent;
+                                            if (day.is_today && root.ambient_on): Rectangle {
+                                                x: -3px;
+                                                y: -3px;
+                                                width: 28px;
+                                                height: 28px;
+                                                border-radius: 14px;
+                                                border-width: 1.5px;
+                                                border-color: Theme.accent;
+                                                opacity: 0.25 + 0.5 * abs(sin(180deg * root.ambient_fast));
+                                            }
+                                            if (day.saved): Image {
+                                                x: 4px;
+                                                y: 4px;
+                                                width: 14px;
+                                                height: 14px;
+                                                source: @image-url("assets/ui-check.svg");
+                                                colorize: #ffffff;
+                                                image-fit: contain;
+                                            }
+                                            if (!day.saved): Text {
+                                                text: day.is_today ? "•" : "·";
+                                                color: Theme.text_subtle;
+                                                font-size: 11px;
+                                                font-weight: 800;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Text {
+                                            x: 2px;
+                                            y: 53px;
+                                            width: parent.width - 4px;
+                                            text: day.label;
+                                            color: day.is_today || root.selected_week_day == idx ? Theme.accent : Theme.text_muted;
+                                            font-size: 9px;
+                                            font-weight: day.is_today || root.selected_week_day == idx ? 800 : 600;
+                                            horizontal-alignment: center;
+                                        }
+                                        wday_t := TouchArea { mouse-cursor: pointer; clicked => { root.select_week_day(idx); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        // FEATURED GOALS HEADER
+                        HorizontalLayout {
+                            Text { text: "Impian utama"; color: Theme.text_primary; font-size: 16px; font-weight: 800; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: see_all_t.pressed ? Theme.surface_warm : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 4px;
+                                    Text { text: "Semua →"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                see_all_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(1); } }
+                            }
+                        }
+
+                        for goal in root.featured_goals: SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 9px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 42px;
+                                        height: 42px;
+                                        border-radius: 14px;
+                                        background: Theme.goal_accent_soft(goal.accent_index);
+                                        GoalCategoryIcon {
+                                            x: 7px;
+                                            y: 7px;
+                                            icon_id: goal.icon_id;
+                                            icon_size: 28px;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            Text { text: goal.name; color: Theme.text_primary; font-size: 14px; font-weight: 800; overflow: elide; }
+                                            if (goal.pinned): Image {
+                                                width: 12px;
+                                                height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("assets/ui-pin.svg");
+                                                colorize: Theme.goal_accent(goal.accent_index);
+                                            }
+                                            if (goal.locked): Image {
+                                                width: 12px;
+                                                height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("assets/ui-lock.svg");
+                                                colorize: Theme.expense_text;
+                                            }
+                                        }
+                                        Text { text: goal.saved_text + " · " + goal.target_text; color: Theme.text_muted; font-size: 11px; overflow: elide; }
+                                    }
+                                    Text {
+                                        text: goal.is_complete ? "100% ✨" : goal.progress_text;
+                                        color: goal.is_complete ? Theme.income_text : Theme.goal_accent(goal.accent_index);
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                ShimmerProgressBar {
+                                    bar_height: 8px;
+                                    progress: goal.progress;
+                                    fill_color: goal.is_complete ? Theme.income_text : Theme.goal_accent(goal.accent_index);
+                                    track_color: Theme.track;
+                                    active: root.hero_idle_active;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: goal.pace_text;
+                                        color: goal.is_complete ? Theme.income_text : Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    SakuButton {
+                                        width: 82px;
+                                        height: 32px;
+                                        font_size: 10px;
+                                        label: "+ Nabung";
+                                        bg: Theme.primary_btn;
+                                        clicked => { root.open_save_dialog(goal.id); }
+                                    }
+                                    SakuButton {
+                                        width: 72px;
+                                        height: 32px;
+                                        font_size: 10px;
+                                        label: "− Pakai";
+                                        enabled: goal.can_withdraw;
+                                        has_shadow: false;
+                                        bg: Theme.expense_bg;
+                                        bg_pressed: Theme.border;
+                                        text_color: Theme.expense_text;
+                                        clicked => { root.open_withdraw_dialog(goal.id); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!root.has_goals): SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    GoalCategoryIcon { icon_id: 0; icon_size: 24px; }
+                                    Text { text: "Mulai impian pertamamu dengan 1 tap!"; color: Theme.text_body; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 36px;
+                                        font_size: 11px;
+                                        label: "+ Dana Darurat";
+                                        bg: Theme.surface_tint;
+                                        shadow_color: Theme.income_text;
+                                        text_color: Theme.income_text;
+                                        clicked => { root.create_starter_goal("Dana Darurat", "1500000", 9, 1); }
+                                    }
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 36px;
+                                        font_size: 11px;
+                                        label: "+ Buat Sendiri";
+                                        clicked => { root.open_create_goal_dialog(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // RECENT ACTIVITY
+                        HorizontalLayout {
+                            Text { text: "Jejak terbaru"; color: Theme.text_primary; font-size: 16px; font-weight: 800; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: see_hist_t.pressed ? Theme.surface_warm : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 4px;
+                                    Text { text: "Riwayat →"; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                                }
+                                see_hist_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(2); } }
+                            }
+                        }
+
+                        for activity in root.recent_activities: SakuCard {
+                            bg: Theme.surface_soft;
+                            soft_shadow: false;
+                            HorizontalLayout {
+                                padding: 11px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 12px;
+                                    background: activity.is_expense ? Theme.expense_bg : activity.is_transfer ? Theme.transfer_bg : Theme.income_bg;
+                                    if (activity.is_expense): Image { x: 7px; y: 7px; width: 22px; height: 22px; source: @image-url("assets/badge-receipt.svg"); image-fit: contain; }
+                                    if (activity.is_transfer): Image { x: 9px; y: 9px; width: 18px; height: 18px; source: @image-url("assets/ui-transfer.svg"); colorize: Theme.transfer_text; image-fit: contain; }
+                                    if (!activity.is_expense && !activity.is_transfer): GoalCategoryIcon { x: 6px; y: 6px; icon_id: activity.icon_id; icon_size: 24px; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: activity.title; color: Theme.text_primary; font-size: 12px; font-weight: 700; overflow: elide; }
+                                    Text { text: activity.subtitle; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+                                }
+                                Text {
+                                    text: activity.amount;
+                                    color: activity.is_expense ? Theme.expense_text : activity.is_transfer ? Theme.transfer_text : Theme.income_text;
+                                    font-size: 12px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if (!root.has_activity): SakuCard {
+                            bg: Theme.surface_soft;
+                            soft_shadow: false;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 18px;
+                                    background: Theme.income_bg;
+                                    Image { x: 9px; y: 9px; width: 18px; height: 18px; source: @image-url("assets/ui-plus.svg"); colorize: Theme.income_text; }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Belum ada transaksi. Mulai dari nominal kecil juga boleh!";
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // ==========================================
+                    // TAB 1: TARGET (PAPAN IMPIAN)
+                    // ==========================================
+                    if (root.active_tab == 1): PageTransition {
+                        slide_dir: root.nav_direction;
+                        pad_x: 18px;
+                        pad_top: 10px;
+                        pad_bottom: 24px;
+                        item_spacing: 13px;
+
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text { text: "Papan Impian"; color: Theme.text_primary; font-size: 23px; font-weight: 800; }
+                            Text { text: "Kelola target, tenggat, dan progres tabunganmu."; color: Theme.text_muted; font-size: 12px; }
+                        }
+
+                        // Overview Banner
+                        SakuCard {
+                            bg: @linear-gradient(145deg, Theme.hero_top 0%, Theme.hero_bottom 100%);
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 14px;
+                                        background: Theme.surface;
+                                        Image { x: 6px; y: 6px; width: 28px; height: 28px; source: @image-url("assets/badge-trophy.svg"); image-fit: contain; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: root.goal_overview_text; color: Theme.hero_text; font-size: 14px; font-weight: 800; overflow: elide; }
+                                        Text { text: root.goal_status_sub; color: Theme.hero_subtext; font-size: 11px; }
+                                    }
+                                    Text { text: root.overall_progress + "%"; color: Theme.accent; font-size: 16px; font-weight: 800; vertical-alignment: center; }
+                                }
+                                ShimmerProgressBar {
+                                    bar_height: 8px;
+                                    progress: root.overall_progress;
+                                    fill_color: Theme.accent;
+                                    track_color: #ffffff66;
+                                    active: root.active_tab == 1 && !root.any_modal_open && !root.is_locked && root.virtual-keyboard-size.height <= 0px;
+                                }
+                            }
+                        }
+
+                        // Segmented 3-way subtab bar: Aktif | Rencana | Arsip
+                        SakuSegmentedBar {
+                            label_0: "Aktif";
+                            label_1: root.due_plan_count > 0 ? ("Rencana (" + root.due_plan_count + ")") : "Rencana";
+                            label_2: root.archived_goal_count > 0 ? ("Arsip (" + root.archived_goal_count + ")") : "Arsip";
+                            selected_index: root.goal_subtab;
+                            selected(idx) => { root.switch_goal_subtab(idx); }
+                        }
+
+                        if (root.goal_subtab == 0): PageTransition {
+                            slide_dir: root.goal_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 13px;
+
+                            // Filter Chips & Add Button
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SakuChip { horizontal-stretch: 1; label: "Semua"; selected: root.goal_filter == 0; clicked => { root.set_goal_filter(0); } }
+                                SakuChip { horizontal-stretch: 1; label: "Berjalan"; selected: root.goal_filter == 1; clicked => { root.set_goal_filter(1); } }
+                                SakuChip { horizontal-stretch: 1; label: "Tercapai"; selected: root.goal_filter == 2; clicked => { root.set_goal_filter(2); } }
+                            }
+
+                            SakuButton {
+                                width: 100%;
+                                height: 42px;
+                                label: "Tambah Target Baru";
+                                has_icon: true;
+                                icon: @image-url("assets/ui-plus.svg");
+                                clicked => { root.open_create_goal_dialog(); }
+                            }
+
+                            if (!root.has_filtered_goals): SakuCard {
+                                bg: Theme.surface_soft;
+                                VerticalLayout {
+                                    padding: 22px;
+                                    spacing: 10px;
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        SakuMascot {
+                                            active: root.active_tab == 1 && root.goal_subtab == 0 && !root.has_filtered_goals;
+                                            level: root.mascot_level;
+                                            mood: root.mascot_mood;
+                                            levelup: root.mascot_levelup;
+                                            poke_hop: root.mascot_poke_hop;
+                                            poked => { root.poke_mascot(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.has_goals ? "Belum ada target di filter ini" : "Belum ada target impian";
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.has_goals ? "Coba pilih filter lain di atas ya." : "Mulai dengan satu target atau pilih template cepat!";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    if (!root.has_goals): HorizontalLayout {
+                                        spacing: 8px;
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 36px;
+                                            font_size: 11px;
+                                            label: "+ Liburan";
+                                            bg: Theme.transfer_bg;
+                                            shadow_color: Theme.transfer_text;
+                                            text_color: Theme.transfer_text;
+                                            clicked => { root.create_starter_goal("Liburan Seru", "3000000", 1, 3); }
+                                        }
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 36px;
+                                            font_size: 11px;
+                                            label: "+ Dana Darurat";
+                                            bg: Theme.income_bg;
+                                            shadow_color: Theme.income_text;
+                                            text_color: Theme.income_text;
+                                            clicked => { root.create_starter_goal("Dana Darurat", "1500000", 9, 1); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            for goal in root.goals: SakuCard {
+                                bg: Theme.surface;
+                                card_border: goal.pinned ? Theme.goal_accent(goal.accent_index) : Theme.border;
+                                VerticalLayout {
+                                    padding: 15px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Rectangle {
+                                            width: 44px;
+                                            height: 44px;
+                                            border-radius: 15px;
+                                            background: Theme.goal_accent_soft(goal.accent_index);
+                                            GoalCategoryIcon { x: 8px; y: 8px; icon_id: goal.icon_id; icon_size: 28px; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 5px;
+                                                Text { horizontal-stretch: 1; text: goal.name; color: Theme.text_primary; font-size: 15px; font-weight: 800; overflow: elide; }
+                                                if (goal.pinned): Image { width: 13px; height: 13px; y: (parent.height - self.height) / 2; source: @image-url("assets/ui-pin.svg"); colorize: Theme.goal_accent(goal.accent_index); }
+                                                if (goal.locked): Image { width: 13px; height: 13px; y: (parent.height - self.height) / 2; source: @image-url("assets/ui-lock.svg"); colorize: Theme.expense_text; }
+                                            }
+                                            Text { text: goal.target_text; color: Theme.text_muted; font-size: 11px; overflow: elide; }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        Text { text: goal.saved_text; color: goal.is_complete ? Theme.income_text : Theme.goal_accent(goal.accent_index); font-size: 18px; font-weight: 800; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text { text: goal.progress_text; color: Theme.text_primary; font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                                    }
+
+                                    ShimmerProgressBar {
+                                        bar_height: 9px;
+                                        progress: goal.progress;
+                                        fill_color: goal.is_complete ? Theme.income_text : Theme.goal_accent(goal.accent_index);
+                                        track_color: Theme.track;
+                                        active: false;
+                                    }
+
+                                    Text {
+                                        text: goal.pace_text;
+                                        color: goal.is_complete ? Theme.income_text : Theme.text_muted;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+
+                                    // Touch-friendly Goal Management Row (Lock / Pin / Archive / Edit / Delete)
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: g_lock_t.pressed ? Theme.border : (goal.locked ? Theme.expense_bg : Theme.surface_soft);
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 12px; y: 10px; width: 16px; height: 16px; source: goal.locked ? @image-url("assets/ui-lock.svg") : @image-url("assets/ui-unlock.svg"); colorize: goal.locked ? Theme.expense_text : Theme.text_muted; }
+                                            g_lock_t := TouchArea { mouse-cursor: pointer; clicked => { root.toggle_lock_goal(goal.id); } }
+                                        }
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: g_pin_t.pressed ? Theme.border : (goal.pinned ? Theme.goal_accent_soft(goal.accent_index) : Theme.surface_soft);
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 12px; y: 10px; width: 16px; height: 16px; source: @image-url("assets/ui-pin.svg"); colorize: goal.pinned ? Theme.goal_accent(goal.accent_index) : Theme.text_muted; }
+                                            g_pin_t := TouchArea { mouse-cursor: pointer; clicked => { root.toggle_pin_goal(goal.id); } }
+                                        }
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: g_arch_t.pressed ? Theme.border : Theme.surface_soft;
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 12px; y: 10px; width: 16px; height: 16px; source: @image-url("assets/ui-archive.svg"); colorize: Theme.text_muted; }
+                                            g_arch_t := TouchArea { mouse-cursor: pointer; clicked => { root.toggle_archive_goal(goal.id); } }
+                                        }
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: g_edit_t.pressed ? Theme.border : Theme.surface_soft;
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 12px; y: 10px; width: 16px; height: 16px; source: @image-url("assets/ui-edit.svg"); colorize: Theme.text_muted; }
+                                            g_edit_t := TouchArea { mouse-cursor: pointer; clicked => { root.open_edit_goal_dialog(goal.id); } }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 36px;
+                                            border-radius: 12px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: g_del_t.pressed ? Theme.border : Theme.expense_bg;
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 12px; y: 10px; width: 16px; height: 16px; source: @image-url("assets/ui-trash.svg"); colorize: Theme.expense_text; }
+                                            g_del_t := TouchArea { mouse-cursor: pointer; clicked => { root.request_delete_goal(goal.id); } }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 36px;
+                                            font_size: 11px;
+                                            label: "Tambah Uang";
+                                            has_icon: true;
+                                            icon: @image-url("assets/ui-plus.svg");
+                                            bg: Theme.income_bg;
+                                            bg_pressed: Theme.border;
+                                            shadow_color: Theme.income_text;
+                                            text_color: Theme.income_text;
+                                            clicked => { root.open_save_dialog(goal.id); }
+                                        }
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 36px;
+                                            font_size: 11px;
+                                            label: goal.locked ? "Terkunci 🔒" : "Pakai Uang";
+                                            has_icon: !goal.locked;
+                                            icon: @image-url("assets/ui-minus.svg");
+                                            enabled: goal.can_withdraw;
+                                            bg: Theme.expense_bg;
+                                            bg_pressed: Theme.border;
+                                            shadow_color: Theme.expense_text;
+                                            text_color: Theme.expense_text;
+                                            clicked => { root.open_withdraw_dialog(goal.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SUBTAB 1: RENCANA NABUNG RUTIN
+                        if (root.goal_subtab == 1): PageTransition {
+                            slide_dir: root.goal_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 12px;
+
+                            SakuButton {
+                                width: 100%;
+                                height: 42px;
+                                label: "Buat Jadwal Nabung Rutin";
+                                has_icon: true;
+                                icon: @image-url("assets/ui-calendar.svg");
+                                enabled: root.has_goals;
+                                clicked => { root.open_plan_dialog(); }
+                            }
+
+                            if (!root.has_plans): SakuCard {
+                                bg: Theme.surface_soft;
+                                VerticalLayout {
+                                    padding: 22px;
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Image { x: (parent.width - self.width) / 2; width: 34px; height: 34px; source: @image-url("assets/ui-calendar.svg"); colorize: Theme.accent; image-fit: contain; }
+                                    Text { text: "Belum ada rencana nabung rutin"; color: Theme.text_primary; font-size: 14px; font-weight: 800; horizontal-alignment: center; }
+                                    Text { text: root.has_goals ? "Buat jadwal harian, mingguan, atau bulanan agar konsisten!" : "Buat minimal satu target tabungan dulu ya."; color: Theme.text_muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+                                }
+                            }
+
+                            for plan in root.recurring_plans: SakuCard {
+                                bg: Theme.surface;
+                                card_border: plan.is_due && plan.active ? Theme.accent : Theme.border;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 9px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 40px;
+                                            border-radius: 13px;
+                                            background: Theme.surface_warm;
+                                            GoalCategoryIcon { x: 8px; y: 8px; icon_id: plan.icon_id; icon_size: 24px; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text { text: plan.name; color: Theme.text_primary; font-size: 13px; font-weight: 800; overflow: elide; }
+                                            Text { text: plan.goal_name + " · " + plan.freq_label; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+                                        }
+                                        SakuSwitch { checked: plan.active; toggled => { root.toggle_recurring_plan(plan.id); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: plan.amount_text; color: Theme.accent; font-size: 15px; font-weight: 800; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text {
+                                            text: plan.active ? plan.due_text : "Dijeda";
+                                            color: plan.is_due && plan.active ? Theme.income_text : Theme.text_muted;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 34px;
+                                            font_size: 10px;
+                                            label: "Setor Sekarang";
+                                            enabled: plan.active;
+                                            bg: Theme.income_bg;
+                                            bg_pressed: Theme.border;
+                                            shadow_color: Theme.income_text;
+                                            text_color: Theme.income_text;
+                                            clicked => { root.execute_recurring_plan(plan.id); }
+                                        }
+                                        SakuButton {
+                                            width: 72px;
+                                            height: 34px;
+                                            font_size: 10px;
+                                            label: "Lewati";
+                                            enabled: plan.active;
+                                            has_shadow: false;
+                                            bg: Theme.surface_soft;
+                                            bg_pressed: Theme.border;
+                                            text_color: Theme.text_muted;
+                                            clicked => { root.skip_recurring_plan(plan.id); }
+                                        }
+                                        Rectangle {
+                                            width: 36px;
+                                            height: 36px;
+                                            border-radius: 11px;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            background: p_del_t.pressed ? Theme.border : Theme.expense_bg;
+                                            animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                            Image { x: 10px; y: 10px; width: 16px; height: 16px; source: @image-url("assets/ui-trash.svg"); colorize: Theme.expense_text; }
+                                            p_del_t := TouchArea { mouse-cursor: pointer; clicked => { root.request_delete_plan(plan.id); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SUBTAB 2: ARSIP TARGET
+                        if (root.goal_subtab == 2): PageTransition {
+                            slide_dir: root.goal_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 12px;
+
+                            if (!root.has_archived_goals): SakuCard {
+                                bg: Theme.surface_soft;
+                                VerticalLayout {
+                                    padding: 22px;
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Image { x: (parent.width - self.width) / 2; width: 34px; height: 34px; source: @image-url("assets/ui-archive.svg"); colorize: Theme.text_muted; image-fit: contain; }
+                                    Text { text: "Arsip target masih kosong"; color: Theme.text_primary; font-size: 14px; font-weight: 800; horizontal-alignment: center; }
+                                    Text { text: "Target yang sudah selesai atau ingin disimpan rapi bisa diarsipkan tanpa menghapus riwayat setoran."; color: Theme.text_muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+                                }
+                            }
+
+                            for agoal in root.archived_goals: SakuCard {
+                                bg: Theme.surface;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 9px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Rectangle {
+                                            width: 42px;
+                                            height: 42px;
+                                            border-radius: 14px;
+                                            background: Theme.goal_accent_soft(agoal.accent_index);
+                                            GoalCategoryIcon { x: 7px; y: 7px; icon_id: agoal.icon_id; icon_size: 28px; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text { text: agoal.name; color: Theme.text_primary; font-size: 14px; font-weight: 800; overflow: elide; }
+                                            Text { text: agoal.saved_text + " / " + agoal.target_text + " · " + agoal.progress_text; color: Theme.text_muted; font-size: 11px; overflow: elide; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        SakuButton {
+                                            horizontal-stretch: 1;
+                                            height: 34px;
+                                            font_size: 11px;
+                                            label: "Pulihkan ke Aktif";
+                                            has_icon: true;
+                                            icon: @image-url("assets/ui-restore.svg");
+                                            clicked => { root.toggle_archive_goal(agoal.id); }
+                                        }
+                                        SakuButton {
+                                            width: 82px;
+                                            height: 34px;
+                                            font_size: 11px;
+                                            label: "Hapus";
+                                            bg: Theme.expense_bg;
+                                            bg_pressed: Theme.border;
+                                            shadow_color: Theme.expense_text;
+                                            text_color: Theme.expense_text;
+                                            clicked => { root.request_delete_goal(agoal.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==========================================
+                    // TAB 2: RIWAYAT, STATISTIK & LENCANA
+                    // ==========================================
+                    if (root.active_tab == 2): PageTransition {
+                        slide_dir: root.nav_direction;
+                        pad_x: 18px;
+                        pad_top: 10px;
+                        pad_bottom: 24px;
+                        item_spacing: 13px;
+
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text { text: "Catatan & Wawasan"; color: Theme.text_primary; font-size: 23px; font-weight: 800; }
+                            Text { text: "Pantau transaksi, grafik nabung, dan lencanamu."; color: Theme.text_muted; font-size: 12px; }
+                        }
+
+                        // Segmented 3-way subtab bar
+                        SakuSegmentedBar {
+                            label_0: "Riwayat";
+                            label_1: "Statistik";
+                            label_2: "Lencana";
+                            selected_index: root.history_subtab;
+                            selected(idx) => { root.switch_history_subtab(idx); }
+                        }
+
+                        // SUBTAB 0: RIWAYAT
+                        if (root.history_subtab == 0): PageTransition {
+                            slide_dir: root.history_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 11px;
+
+                            // Monthly flow summary
+                            SakuCard {
+                                bg: Theme.surface_tint;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        Text { text: "RINGKASAN BULAN INI"; color: Theme.text_muted; font-size: 10px; font-weight: 800; letter-spacing: 0.8px; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text { text: root.deposit_count_text; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Masuk"; color: Theme.text_muted; font-size: 10px; }
+                                            Text { text: root.monthly_inflow_text; color: Theme.income_text; font-size: 13px; font-weight: 800; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Keluar"; color: Theme.text_muted; font-size: 10px; }
+                                            Text { text: root.monthly_outflow_text; color: Theme.expense_text; font-size: 13px; font-weight: 800; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Bersih"; color: Theme.text_muted; font-size: 10px; }
+                                            Text { text: root.monthly_net_text; color: Theme.text_primary; font-size: 13px; font-weight: 800; overflow: elide; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Search bar + filter chips
+                            SakuInput {
+                                value <=> root.history_search;
+                                placeholder: "Cari nama target atau catatan...";
+                                has_leading_search: true;
+                                edited(q) => { root.set_history_search(q); }
+                                accepted => { root.dismiss_keyboard(); }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Semua Tgl"; selected: root.history_period == 0; clicked => { root.set_history_period(0); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "7 Hari"; selected: root.history_period == 1; clicked => { root.set_history_period(1); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Bulan Ini"; selected: root.history_period == 2; clicked => { root.set_history_period(2); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "90 Hari"; selected: root.history_period == 3; clicked => { root.set_history_period(3); } }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Semua"; selected: root.history_filter == 0; clicked => { root.set_history_filter(0); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Setor"; selected: root.history_filter == 1; clicked => { root.set_history_filter(1); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Pakai"; selected: root.history_filter == 2; clicked => { root.set_history_filter(2); } }
+                                SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Pindah"; selected: root.history_filter == 3; clicked => { root.set_history_filter(3); } }
+                            }
+
+                            for activity in root.activities: SakuCard {
+                                bg: Theme.surface;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 38px;
+                                        height: 38px;
+                                        border-radius: 13px;
+                                        background: activity.is_expense ? Theme.expense_bg : activity.is_transfer ? Theme.transfer_bg : Theme.income_bg;
+                                        if (activity.is_expense): Image { x: 8px; y: 8px; width: 22px; height: 22px; source: @image-url("assets/badge-receipt.svg"); image-fit: contain; }
+                                        if (activity.is_transfer): Image { x: 10px; y: 10px; width: 18px; height: 18px; source: @image-url("assets/ui-transfer.svg"); colorize: Theme.transfer_text; image-fit: contain; }
+                                        if (!activity.is_expense && !activity.is_transfer): GoalCategoryIcon { x: 7px; y: 7px; icon_id: activity.icon_id; icon_size: 24px; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: activity.title; color: Theme.text_primary; font-size: 12px; font-weight: 800; overflow: elide; }
+                                        Text { text: activity.subtitle; color: Theme.text_muted; font-size: 10px; overflow: elide; }
+                                    }
+                                    Text {
+                                        text: activity.amount;
+                                        color: activity.is_expense ? Theme.expense_text : activity.is_transfer ? Theme.transfer_text : Theme.income_text;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        width: 36px;
+                                        height: 36px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 11px;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        background: del_e.pressed ? Theme.expense_bg : Theme.surface_soft;
+                                        animate background { duration: Theme.animations_enabled ? 100ms : 1ms; }
+                                        Image {
+                                            x: 10px;
+                                            y: 10px;
+                                            width: 16px;
+                                            height: 16px;
+                                            source: @image-url("assets/ui-trash.svg");
+                                            colorize: del_e.pressed ? Theme.expense_text : Theme.text_muted;
+                                        }
+                                        del_e := TouchArea { mouse-cursor: pointer; clicked => { root.request_delete_entry(activity.id); } }
+                                    }
+                                }
+                            }
+
+                            if (!root.has_filtered_activity): SakuCard {
+                                bg: Theme.surface_soft;
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Image { x: (parent.width - self.width) / 2; width: 42px; height: 42px; source: @image-url("assets/badge-sprout.svg"); image-fit: contain; }
+                                    Text {
+                                        text: root.has_activity ? "Tidak ada catatan yang cocok" : "Cerita nabungmu dimulai di sini";
+                                        color: Theme.text_primary;
+                                        font-size: 14px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.has_activity ? "Coba ubah kata kunci atau filter." : "Catat setoran pertama kapan saja.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // SUBTAB 1: STATISTIK
+                        if (root.history_subtab == 1): PageTransition {
+                            slide_dir: root.history_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 12px;
+
+                            // 7-Day Bar Chart
+                            SakuCard {
+                                bg: Theme.surface;
+                                VerticalLayout {
+                                    padding: 15px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        Text { text: "Grafik Setoran Minggu Ini"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text { text: root.selected_day_detail; color: Theme.accent; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                    }
+
+                                    HorizontalLayout {
+                                        height: 124px;
+                                        spacing: 8px;
+                                        for day[idx] in root.week_days: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 5px;
+                                            Rectangle {
+                                                vertical-stretch: 1;
+                                                background: transparent;
+                                                Rectangle {
+                                                    x: (parent.width - self.width) / 2;
+                                                    y: parent.height - self.height;
+                                                    width: 24px;
+                                                    height: day.bar_percent > 0 ? max(10px, parent.height * day.bar_percent / 100) : 5px;
+                                                    border-radius: 9px;
+                                                    background: root.selected_week_day == idx ? Theme.accent : (day.bar_percent > 0 ? Theme.primary_btn : Theme.track);
+                                                    animate height { duration: Theme.animations_enabled ? 360ms : 1ms; easing: ease-out; }
+                                                    animate background { duration: Theme.animations_enabled ? 150ms : 1ms; }
+                                                }
+                                                TouchArea { mouse-cursor: pointer; clicked => { root.select_week_day(idx); } }
+                                            }
+                                            Text {
+                                                text: day.label;
+                                                color: root.selected_week_day == idx ? Theme.accent : Theme.text_muted;
+                                                font-size: 10px;
+                                                font-weight: root.selected_week_day == idx ? 800 : 600;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2x2 Metrics Grid
+                            HorizontalLayout {
+                                spacing: 10px;
+                                SakuCard {
+                                    horizontal-stretch: 1;
+                                    bg: Theme.surface_warm;
+                                    VerticalLayout {
+                                        padding: 13px;
+                                        spacing: 4px;
+                                        Text { text: "Streak Terbaik"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        Text { text: root.best_streak_text; color: Theme.text_primary; font-size: 17px; font-weight: 800; }
+                                        Text { text: "Sekarang: " + root.streak_text; color: Theme.accent; font-size: 10px; font-weight: 700; }
+                                    }
+                                }
+                                SakuCard {
+                                    horizontal-stretch: 1;
+                                    bg: Theme.surface_tint;
+                                    VerticalLayout {
+                                        padding: 13px;
+                                        spacing: 4px;
+                                        Text { text: "Rasio Hemat"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        Text { text: root.retention_text; color: Theme.income_text; font-size: 17px; font-weight: 800; }
+                                        Text { text: "Dana tersimpan utuh"; color: Theme.text_muted; font-size: 10px; }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                SakuCard {
+                                    horizontal-stretch: 1;
+                                    bg: Theme.surface;
+                                    VerticalLayout {
+                                        padding: 13px;
+                                        spacing: 4px;
+                                        Text { text: "Rata-rata Setor"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        Text { text: root.average_deposit_text; color: Theme.text_primary; font-size: 15px; font-weight: 800; overflow: elide; }
+                                    }
+                                }
+                                SakuCard {
+                                    horizontal-stretch: 1;
+                                    bg: Theme.surface;
+                                    VerticalLayout {
+                                        padding: 13px;
+                                        spacing: 4px;
+                                        Text { text: "Setoran Terbesar"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        Text { text: root.largest_deposit_text; color: Theme.accent; font-size: 15px; font-weight: 800; overflow: elide; }
+                                    }
+                                }
+                            }
+
+                            // Lifetime Net Saved Banner
+                            SakuCard {
+                                bg: Theme.surface_tint;
+                                HorizontalLayout {
+                                    padding: 13px;
+                                    spacing: 10px;
+                                    Image { width: 22px; height: 22px; y: (parent.height - self.height) / 2; source: @image-url("assets/ui-wallet.svg"); colorize: Theme.accent; }
+                                    Text { horizontal-stretch: 1; text: "Total Setoran Seumur Hidup"; color: Theme.text_muted; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.lifetime_saved_text; color: Theme.text_primary; font-size: 13px; font-weight: 800; vertical-alignment: center; }
+                                }
+                            }
+
+                            // Wallet Source Breakdown
+                            if (root.has_wallets): SakuCard {
+                                bg: Theme.surface;
+                                VerticalLayout {
+                                    padding: 15px;
+                                    spacing: 10px;
+                                    Text { text: "Sumber Setoran (Dompet)"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                    for w in root.wallet_stats: VerticalLayout {
+                                        spacing: 4px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Text { horizontal-stretch: 1; text: w.label; color: Theme.text_body; font-size: 11px; font-weight: 700; overflow: elide; }
+                                            Text { text: w.amount_text + " (" + w.percent + "%)"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        }
+                                        Rectangle {
+                                            height: 7px;
+                                            border-radius: 3.5px;
+                                            background: Theme.track;
+                                            Rectangle {
+                                                width: parent.width * w.percent / 100;
+                                                height: parent.height;
+                                                border-radius: 3.5px;
+                                                background: Theme.goal_accent(w.wallet_index);
+                                                animate width { duration: Theme.animations_enabled ? 360ms : 1ms; easing: ease-out; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Goal Share Distribution
+                            if (root.has_goals): SakuCard {
+                                bg: Theme.surface;
+                                VerticalLayout {
+                                    padding: 15px;
+                                    spacing: 10px;
+                                    Text { text: "Porsi Tabungan per Target"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                    for share in root.goal_shares: VerticalLayout {
+                                        spacing: 4px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            GoalCategoryIcon { icon_id: share.icon_id; icon_size: 16px; y: (parent.height - self.height) / 2; }
+                                            Text { horizontal-stretch: 1; text: share.name; color: Theme.text_body; font-size: 11px; font-weight: 700; overflow: elide; }
+                                            Text { text: share.amount_text + " (" + share.percent + "%)"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                        }
+                                        Rectangle {
+                                            height: 7px;
+                                            border-radius: 3.5px;
+                                            background: Theme.track;
+                                            Rectangle {
+                                                width: parent.width * share.percent / 100;
+                                                height: parent.height;
+                                                border-radius: 3.5px;
+                                                background: Theme.goal_accent(share.accent_index);
+                                                animate width { duration: Theme.animations_enabled ? 360ms : 1ms; easing: ease-out; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SUBTAB 2: LENCANA
+                        if (root.history_subtab == 2): PageTransition {
+                            slide_dir: root.history_subtab_dir;
+                            slide_x: 14px;
+                            slide_y: 5px;
+                            item_spacing: 10px;
+
+                            SakuCard {
+                                bg: Theme.surface_warm;
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Image { width: 34px; height: 34px; y: (parent.height - self.height) / 2; source: @image-url("assets/badge-trophy.svg"); image-fit: contain; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "Koleksi Lencana Saku"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                        Text { text: root.badges_summary_text; color: Theme.accent; font-size: 11px; font-weight: 700; }
+                                    }
+                                }
+                            }
+
+                            for badge in root.badges: SakuCard {
+                                bg: badge.unlocked ? Theme.surface : Theme.surface_soft;
+                                card_border: badge.unlocked ? Theme.primary_btn_shadow : Theme.border;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 11px;
+                                    Rectangle {
+                                        width: 44px;
+                                        height: 44px;
+                                        border-radius: 14px;
+                                        background: badge.unlocked ? Theme.surface_warm : Theme.track;
+                                        BadgeArtwork {
+                                            x: 8px;
+                                            y: 8px;
+                                            icon_kind: badge.icon_kind;
+                                            icon_size: 28px;
+                                            dimmed: !badge.unlocked;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 4px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Text { horizontal-stretch: 1; text: badge.title; color: Theme.text_primary; font-size: 13px; font-weight: 800; vertical-alignment: center; overflow: elide; }
+                                            Rectangle {
+                                                height: 20px;
+                                                border-radius: 10px;
+                                                background: badge.unlocked ? Theme.income_bg : Theme.track;
+                                                HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    Text {
+                                                        text: badge.progress_text;
+                                                        color: badge.unlocked ? Theme.income_text : Theme.text_muted;
+                                                        font-size: 10px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text { text: badge.desc; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+                                        Rectangle {
+                                            height: 5px;
+                                            border-radius: 2.5px;
+                                            background: Theme.track;
+                                            Rectangle {
+                                                width: parent.width * badge.progress / 100;
+                                                height: parent.height;
+                                                border-radius: 2.5px;
+                                                background: badge.unlocked ? Theme.income_text : Theme.accent;
+                                                animate width { duration: Theme.animations_enabled ? 360ms : 1ms; easing: ease-out; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==========================================
+                    // TAB 3: SETELAN (PENGATURAN)
+                    // ==========================================
+                    if (root.active_tab == 3): PageTransition {
+                        slide_dir: root.nav_direction;
+                        pad_x: 18px;
+                        pad_top: 10px;
+                        pad_bottom: 24px;
+                        item_spacing: 13px;
+
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text { text: "Pengaturan"; color: Theme.text_primary; font-size: 23px; font-weight: 800; }
+                            Text { text: "Atur Saku biar terasa makin nyaman dan personal."; color: Theme.text_muted; font-size: 12px; }
+                        }
+
+                        // Profile Card
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 52px;
+                                        height: 52px;
+                                        border-radius: 18px;
+                                        background: Theme.surface_warm;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        GoalCategoryIcon {
+                                            x: 9px;
+                                            y: 9px;
+                                            icon_id: root.avatar_index == 0 ? 0 : root.avatar_index == 1 ? 11 : root.avatar_index == 2 ? 1 : root.avatar_index == 3 ? 7 : root.avatar_index == 4 ? 8 : 5;
+                                            icon_size: 34px;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: root.profile_name; color: Theme.text_primary; font-size: 16px; font-weight: 800; }
+                                        Text { text: "Profil lokal · offline-first"; color: Theme.text_muted; font-size: 10px; }
+                                    }
+                                }
+
+                                Text { text: "Pilih avatar favorit"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    for av_idx in [0, 1, 2, 3, 4, 5]: Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 40px;
+                                        border-radius: 13px;
+                                        background: root.avatar_index == av_idx ? Theme.accent_soft : (av_t.pressed ? Theme.surface_warm : Theme.surface_soft);
+                                        border-width: root.avatar_index == av_idx ? 1.6px : 1px;
+                                        border-color: root.avatar_index == av_idx ? Theme.accent : Theme.border;
+                                        animate background { duration: Theme.animations_enabled ? 120ms : 1ms; }
+                                        GoalCategoryIcon {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            icon_id: av_idx == 0 ? 0 : av_idx == 1 ? 11 : av_idx == 2 ? 1 : av_idx == 3 ? 7 : av_idx == 4 ? 8 : 5;
+                                            icon_size: 24px;
+                                        }
+                                        av_t := TouchArea { mouse-cursor: pointer; clicked => { root.select_avatar(av_idx); } }
+                                    }
+                                }
+
+                                Text { text: "Nama panggilan"; color: Theme.text_muted; font-size: 10px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuInput {
+                                        horizontal-stretch: 1;
+                                        height: 42px;
+                                        value <=> root.profile_draft;
+                                        placeholder: "Tulis nama kamu";
+                                        accepted => { root.save_profile(root.profile_draft); }
+                                    }
+                                    SakuButton {
+                                        width: 88px;
+                                        height: 42px;
+                                        label: "Simpan";
+                                        clicked => { root.save_profile(root.profile_draft); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Theme Palette & Switches Card
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 12px;
+                                Text { text: "Tema Warna Saku"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 8px;
+                                    for theme_opt[idx] in [
+                                        { name: "Mentari", dot: #ffd773, bg: #fff3da },
+                                        { name: "Matcha", dot: #94c87a, bg: #e8f3dc },
+                                        { name: "Sakura", dot: #f495b3, bg: #ffe4ee },
+                                        { name: "Langit", dot: #7dbef8, bg: #e3f1ff },
+                                    ]: Rectangle {
+                                        min-width: 0px;
+                                        preferred-width: 0px;
+                                        horizontal-stretch: 1;
+                                        height: 64px;
+                                        border-radius: 16px;
+                                        background: Theme.palette_index == idx ? Theme.accent_soft : (thm_t.pressed ? Theme.surface_warm : Theme.surface_soft);
+                                        border-width: Theme.palette_index == idx ? 1.8px : 1px;
+                                        border-color: Theme.palette_index == idx ? Theme.accent : Theme.border;
+                                        animate background { duration: Theme.animations_enabled ? 130ms : 1ms; }
+                                        Rectangle {
+                                            width: 24px;
+                                            height: 24px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: 10px;
+                                            border-radius: 12px;
+                                            background: theme_opt.dot;
+                                            border-width: 2px;
+                                            border-color: #ffffff;
+                                            if (Theme.palette_index == idx): Image {
+                                                x: 5px;
+                                                y: 5px;
+                                                width: 14px;
+                                                height: 14px;
+                                                source: @image-url("assets/ui-check.svg");
+                                                colorize: #ffffff;
+                                                image-fit: contain;
+                                            }
+                                        }
+                                        Text {
+                                            x: 4px;
+                                            y: 40px;
+                                            width: parent.width - 8px;
+                                            text: theme_opt.name;
+                                            color: Theme.palette_index == idx ? Theme.accent : Theme.text_primary;
+                                            font-size: 10px;
+                                            font-weight: Theme.palette_index == idx ? 800 : 600;
+                                            horizontal-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        thm_t := TouchArea { mouse-cursor: pointer; clicked => { root.select_theme(idx); } }
+                                    }
+                                }
+
+                                // Dark Mode row
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "Mode Gelap"; color: Theme.text_primary; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Tampilan nyaman untuk malam hari"; color: Theme.text_muted; font-size: 10px; }
+                                    }
+                                    SakuSwitch { checked: Theme.dark_mode; toggled => { root.toggle_dark_mode(); } }
+                                }
+
+                                // Performance & Animation Tier Selector
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        Text { horizontal-stretch: 1; text: "Mode Performa & Animasi"; color: Theme.text_primary; font-size: 12px; font-weight: 700; }
+                                        Text {
+                                            text: Theme.anim_tier == 0 ? "Hemat Baterai" : Theme.anim_tier == 1 ? "Ringan" : "Penuh 60 FPS";
+                                            color: Theme.accent;
+                                            font-size: 10px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Hemat"; selected: Theme.anim_tier == 0; clicked => { root.set_anim_tier(0); } }
+                                        SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Ringan"; selected: Theme.anim_tier == 1; clicked => { root.set_anim_tier(1); } }
+                                        SakuChip { horizontal-stretch: 1; font_size: 10px; label: "Penuh"; selected: Theme.anim_tier == 2; clicked => { root.set_anim_tier(2); } }
+                                    }
+                                }
+
+                                // Privacy mode row
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "Sembunyikan Saldo"; color: Theme.text_primary; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Samarkan nominal rupiah di layar"; color: Theme.text_muted; font-size: 10px; }
+                                    }
+                                    SakuSwitch {
+                                        checked: root.hide_balances;
+                                        toggled => { root.toggle_privacy(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Security & PIN Lock Card
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 36px;
+                                        height: 36px;
+                                        border-radius: 12px;
+                                        background: root.has_pin ? Theme.income_bg : Theme.surface_warm;
+                                        Image { x: 9px; y: 9px; width: 18px; height: 18px; source: root.has_pin ? @image-url("assets/ui-lock.svg") : @image-url("assets/ui-unlock.svg"); colorize: root.has_pin ? Theme.income_text : Theme.accent; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "Keamanan & Kunci PIN"; color: Theme.text_primary; font-size: 13px; font-weight: 800; }
+                                        Text { text: root.has_pin ? "Brankas Terenkripsi · ChaCha20-Poly1305 + Auto-Kunci" : "Belum dilindungi PIN · Direkomendasikan aktif"; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: root.has_pin ? "Ubah / Matikan PIN" : "Pasang PIN Keamanan";
+                                        has_icon: true;
+                                        icon: @image-url("assets/ui-lock.svg");
+                                        clicked => { root.open_pin_setup_dialog(); }
+                                    }
+                                    if (root.has_pin): SakuButton {
+                                        width: 112px;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: "Kunci Layar";
+                                        bg: Theme.surface_warm;
+                                        bg_pressed: Theme.border;
+                                        shadow_color: Theme.shadow_card;
+                                        text_color: Theme.text_primary;
+                                        clicked => { root.lock_app_now(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Daily Mission Target Card
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 9px;
+                                Text { text: "Target Misi Harian"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                Text { text: "Atur target setoran harian agar tetap semangat nabung."; color: Theme.text_muted; font-size: 10px; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    SakuChip { horizontal-stretch: 1; label: "5rb"; selected: root.daily_mission_draft == "5000"; clicked => { root.daily_mission_draft = "5000"; root.save_daily_mission("5000"); } }
+                                    SakuChip { horizontal-stretch: 1; label: "10rb"; selected: root.daily_mission_draft == "10000"; clicked => { root.daily_mission_draft = "10000"; root.save_daily_mission("10000"); } }
+                                    SakuChip { horizontal-stretch: 1; label: "20rb"; selected: root.daily_mission_draft == "20000"; clicked => { root.daily_mission_draft = "20000"; root.save_daily_mission("20000"); } }
+                                    SakuChip { horizontal-stretch: 1; label: "50rb"; selected: root.daily_mission_draft == "50000"; clicked => { root.daily_mission_draft = "50000"; root.save_daily_mission("50000"); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuInput {
+                                        horizontal-stretch: 1;
+                                        height: 42px;
+                                        value <=> root.daily_mission_draft;
+                                        placeholder: "Nominal harian (Rp)";
+                                        numeric: true;
+                                        accepted => { root.save_daily_mission(root.daily_mission_draft); }
+                                    }
+                                    SakuButton {
+                                        width: 88px;
+                                        height: 42px;
+                                        label: "Atur";
+                                        clicked => { root.save_daily_mission(root.daily_mission_draft); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Data & Backup Card
+                        SakuCard {
+                            bg: Theme.surface_tint;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 10px;
+                                Text { text: "Data, Backup & Ekspor"; color: Theme.text_primary; font-size: 14px; font-weight: 800; }
+                                Text { text: "100% tersimpan lokal di perangkat tanpa akun atau internet, dilengkapi auto-pemulihan anti korupsi file."; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: "Backup JSON";
+                                        has_icon: true;
+                                        icon: @image-url("assets/ui-download.svg");
+                                        bg: Theme.surface;
+                                        bg_pressed: Theme.surface_warm;
+                                        shadow_color: Theme.shadow_card;
+                                        text_color: Theme.text_primary;
+                                        clicked => { root.export_backup(); }
+                                    }
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: "Ekspor CSV";
+                                        has_icon: true;
+                                        icon: @image-url("assets/ui-download.svg");
+                                        bg: Theme.income_bg;
+                                        bg_pressed: Theme.border;
+                                        shadow_color: Theme.income_text;
+                                        text_color: Theme.income_text;
+                                        clicked => { root.export_csv(); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { horizontal-stretch: 1; text: "CADANGAN LOKAL (PULIHKAN)"; color: Theme.text_muted; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: ref_bk_t.pressed ? Theme.surface_warm : Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text {
+                                                text: "Muat Ulang";
+                                                color: Theme.accent;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        ref_bk_t := TouchArea { mouse-cursor: pointer; clicked => { root.refresh_backups(); } }
+                                    }
+                                }
+
+                                if (!root.has_backups): Text { text: "Belum ada file backup JSON di folder cadangan."; color: Theme.text_muted; font-size: 10px; }
+
+                                for bk in root.backups: Rectangle {
+                                    height: 40px;
+                                    border-radius: 12px;
+                                    background: Theme.surface;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Text { horizontal-stretch: 1; text: bk.label; color: Theme.text_primary; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                        SakuButton {
+                                            width: 72px;
+                                            height: 28px;
+                                            y: (parent.height - self.height) / 2;
+                                            font_size: 10px;
+                                            label: "Pulihkan";
+                                            clicked => { root.request_restore_backup(bk.filename); }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: "Muat Data Demo";
+                                        bg: Theme.transfer_bg;
+                                        bg_pressed: Theme.border;
+                                        shadow_color: Theme.transfer_text;
+                                        text_color: Theme.transfer_text;
+                                        clicked => { root.request_load_demo(); }
+                                    }
+                                    SakuButton {
+                                        horizontal-stretch: 1;
+                                        height: 38px;
+                                        font_size: 11px;
+                                        label: "Reset Data";
+                                        bg: Theme.expense_bg;
+                                        bg_pressed: Theme.border;
+                                        shadow_color: Theme.expense_text;
+                                        text_color: Theme.expense_text;
+                                        clicked => { root.request_reset_data(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // About Saku
+                        SakuCard {
+                            bg: Theme.accent_soft;
+                            soft_shadow: false;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                Image { width: 34px; height: 34px; y: (parent.height - self.height) / 2; source: @image-url("assets/saku-sunflower.svg"); image-fit: contain; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: "Saku · versi 0.5.0"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
+                                    Text { text: "Brankas terenkripsi ChaCha20-Poly1305 · offline-first · native Android."; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Spacer above virtual keyboard when typing
+                    if (root.virtual-keyboard-size.height > 0px): Rectangle {
+                        height: root.virtual-keyboard-size.height;
+                    }
+                }
+            }
+
+            // FLOATING PILL BOTTOM NAVIGATION BAR (hidden while virtual keyboard is open, respects bottom gesture bar)
+            if (root.virtual-keyboard-size.height <= 0px): Rectangle {
+                height: 76px + root.safe-area-insets.bottom;
+                background: Theme.page;
+
+                Rectangle {
+                    x: 14px;
+                    y: 4px;
+                    width: parent.width - 28px;
+                    height: 64px;
+                    border-radius: 24px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-color: Theme.shadow_card;
+                    drop-shadow-blur: 0px;
+                    drop-shadow-offset-y: 3px;
+
+                    // Sliding active tab highlight pill
+                    Rectangle {
+                        x: root.active_tab == 0 ? parent.width * 0.1 - 28px
+                         : root.active_tab == 1 ? parent.width * 0.3 - 28px
+                         : root.active_tab == 2 ? parent.width * 0.7 - 28px
+                         : parent.width * 0.9 - 28px;
+                        y: 6px;
+                        width: 56px;
+                        height: 52px;
+                        border-radius: 18px;
+                        background: Theme.accent_soft;
+                        animate x { duration: Theme.animations_enabled ? 250ms : 1ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    }
+
+                    // Tab 0: Beranda
+                    Rectangle {
+                        x: 0px;
+                        width: 20%;
+                        height: 64px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Rectangle {
+                                width: 22px;
+                                height: 24px;
+                                x: (parent.width - self.width) / 2;
+                                Image {
+                                    x: 1px;
+                                    y: nav0_t.pressed ? 3px : (root.active_tab == 0 ? 0px : 2px);
+                                    width: 20px;
+                                    height: 20px;
+                                    source: @image-url("assets/nav-home.svg");
+                                    colorize: root.active_tab == 0 ? Theme.accent : Theme.text_subtle;
+                                    image-fit: contain;
+                                    animate y { duration: Theme.animations_enabled ? 180ms : 1ms; easing: ease-out; }
+                                }
+                            }
+                            Text {
+                                text: "Beranda";
+                                color: root.active_tab == 0 ? Theme.accent : Theme.text_subtle;
+                                font-size: 9px;
+                                font-weight: root.active_tab == 0 ? 800 : 600;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle {
+                                width: root.active_tab == 0 ? 14px : 0px;
+                                height: 2.5px;
+                                x: (parent.width - self.width) / 2;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                                animate width { duration: Theme.animations_enabled ? 200ms : 1ms; easing: ease-out; }
+                            }
+                        }
+                        nav0_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(0); } }
+                    }
+
+                    // Tab 1: Target
+                    Rectangle {
+                        x: parent.width * 0.2;
+                        width: 20%;
+                        height: 64px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Rectangle {
+                                width: 22px;
+                                height: 24px;
+                                x: (parent.width - self.width) / 2;
+                                Image {
+                                    x: 1px;
+                                    y: nav1_t.pressed ? 3px : (root.active_tab == 1 ? 0px : 2px);
+                                    width: 20px;
+                                    height: 20px;
+                                    source: @image-url("assets/nav-goals.svg");
+                                    colorize: root.active_tab == 1 ? Theme.accent : Theme.text_subtle;
+                                    image-fit: contain;
+                                    animate y { duration: Theme.animations_enabled ? 180ms : 1ms; easing: ease-out; }
+                                }
+                                if (root.due_plan_count > 0): Rectangle {
+                                    x: 16px;
+                                    y: 0px;
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: Theme.expense_text;
+                                    border-width: 1px;
+                                    border-color: Theme.surface;
+                                }
+                            }
+                            Text {
+                                text: "Target";
+                                color: root.active_tab == 1 ? Theme.accent : Theme.text_subtle;
+                                font-size: 9px;
+                                font-weight: root.active_tab == 1 ? 800 : 600;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle {
+                                width: root.active_tab == 1 ? 14px : 0px;
+                                height: 2.5px;
+                                x: (parent.width - self.width) / 2;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                                animate width { duration: Theme.animations_enabled ? 200ms : 1ms; easing: ease-out; }
+                            }
+                        }
+                        nav1_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(1); } }
+                    }
+
+                    // Center FAB (+)
+                    Rectangle {
+                        x: parent.width * 0.4;
+                        width: 20%;
+                        height: 64px;
+                        if (root.ambient_on && !plus_touch.pressed): Rectangle {
+                            private property <length> fab_aura: sin(360deg * root.ambient_fast) * 3px;
+                            x: (parent.width - self.width) / 2;
+                            y: 1px - fab_aura / 2 + sin(360deg * root.ambient_med) * 1.4px;
+                            width: 56px + fab_aura;
+                            height: 56px + fab_aura;
+                            border-radius: self.width / 2;
+                            background: Theme.primary_btn;
+                            opacity: 0.22;
+                        }
+                        Rectangle {
+                            x: (parent.width - 50px) / 2;
+                            y: plus_touch.pressed ? 8px : (4px + (root.ambient_on ? sin(360deg * root.ambient_med) * 1.4px : 0px));
+                            width: 50px;
+                            height: 50px;
+                            border-radius: 25px;
+                            background: plus_touch.pressed ? Theme.primary_btn_pressed : Theme.primary_btn;
+                            drop-shadow-color: Theme.primary_btn_shadow;
+                            drop-shadow-blur: 0px;
+                            drop-shadow-offset-y: plus_touch.pressed ? 1px : 4px;
+                            animate y { duration: Theme.animations_enabled ? 110ms : 1ms; easing: ease-out; }
+                            animate drop-shadow-offset-y { duration: Theme.animations_enabled ? 110ms : 1ms; }
+                            Image {
+                                x: 14px;
+                                y: 14px;
+                                width: 22px;
+                                height: 22px;
+                                source: @image-url("assets/ui-plus.svg");
+                                colorize: Theme.primary_btn_text;
+                                image-fit: contain;
+                            }
+                        }
+                        plus_touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.dismiss_keyboard(); root.open_quick_action(); }
+                        }
+                    }
+
+                    // Tab 2: Riwayat
+                    Rectangle {
+                        x: parent.width * 0.6;
+                        width: 20%;
+                        height: 64px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Rectangle {
+                                width: 22px;
+                                height: 24px;
+                                x: (parent.width - self.width) / 2;
+                                Image {
+                                    x: 1px;
+                                    y: nav2_t.pressed ? 3px : (root.active_tab == 2 ? 0px : 2px);
+                                    width: 20px;
+                                    height: 20px;
+                                    source: @image-url("assets/nav-history.svg");
+                                    colorize: root.active_tab == 2 ? Theme.accent : Theme.text_subtle;
+                                    image-fit: contain;
+                                    animate y { duration: Theme.animations_enabled ? 180ms : 1ms; easing: ease-out; }
+                                }
+                            }
+                            Text {
+                                text: "Riwayat";
+                                color: root.active_tab == 2 ? Theme.accent : Theme.text_subtle;
+                                font-size: 9px;
+                                font-weight: root.active_tab == 2 ? 800 : 600;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle {
+                                width: root.active_tab == 2 ? 14px : 0px;
+                                height: 2.5px;
+                                x: (parent.width - self.width) / 2;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                                animate width { duration: Theme.animations_enabled ? 200ms : 1ms; easing: ease-out; }
+                            }
+                        }
+                        nav2_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(2); } }
+                    }
+
+                    // Tab 3: Setelan
+                    Rectangle {
+                        x: parent.width * 0.8;
+                        width: 20%;
+                        height: 64px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Rectangle {
+                                width: 22px;
+                                height: 24px;
+                                x: (parent.width - self.width) / 2;
+                                Image {
+                                    x: 1px;
+                                    y: nav3_t.pressed ? 3px : (root.active_tab == 3 ? 0px : 2px);
+                                    width: 20px;
+                                    height: 20px;
+                                    source: @image-url("assets/nav-settings.svg");
+                                    colorize: root.active_tab == 3 ? Theme.accent : Theme.text_subtle;
+                                    image-fit: contain;
+                                    animate y { duration: Theme.animations_enabled ? 180ms : 1ms; easing: ease-out; }
+                                }
+                            }
+                            Text {
+                                text: "Setelan";
+                                color: root.active_tab == 3 ? Theme.accent : Theme.text_subtle;
+                                font-size: 9px;
+                                font-weight: root.active_tab == 3 ? 800 : 600;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle {
+                                width: root.active_tab == 3 ? 14px : 0px;
+                                height: 2.5px;
+                                x: (parent.width - self.width) / 2;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                                animate width { duration: Theme.animations_enabled ? 200ms : 1ms; easing: ease-out; }
+                            }
+                        }
+                        nav3_t := TouchArea { mouse-cursor: pointer; clicked => { root.navigate(3); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // TOAST OVERLAY
+    ToastBanner {
+        width: root.width - 32px;
+        top_inset: root.safe-area-insets.top;
+        message: root.toast_message;
+        kind: root.toast_kind;
+        visible_toast: root.toast_visible;
+        dismiss => { root.toast_visible = false; }
+    }
+
+    // MODAL OVERLAYS
+    if (root.show_quick_sheet): QuickActionSheet {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        can_transfer: root.can_transfer;
+        close => { root.show_quick_sheet = false; root.dismiss_keyboard(); }
+        pick_deposit => { root.show_quick_sheet = false; root.open_save_dialog(0); }
+        pick_withdraw => { root.show_quick_sheet = false; root.open_withdraw_dialog(0); }
+        pick_goal => { root.show_quick_sheet = false; root.open_create_goal_dialog(); }
+        pick_transfer => { root.show_quick_sheet = false; root.open_transfer_dialog(); }
+    }
+
+    if (root.show_save_dialog): DepositDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        goal_choices: root.goal_choices;
+        selected_index <=> root.selected_goal_index;
+        wallet_index <=> root.selected_wallet_index;
+        amount_text <=> root.deposit_amount;
+        note_text <=> root.deposit_note;
+        amount_preview: root.amount_preview;
+        error_text: root.form_error;
+        remaining_for_selected_str: root.selected_goal_remaining_str;
+        close => { root.show_save_dialog = false; root.deposit_amount = ""; root.deposit_note = ""; root.amount_preview = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        amount_edited(txt) => { root.update_amount_preview(txt); }
+        goal_picked(idx) => { root.select_deposit_goal(idx); }
+        submit => { root.save_deposit(); }
+    }
+
+    if (root.show_withdraw_dialog): WithdrawDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        goal_choices: root.goal_choices;
+        selected_index <=> root.selected_goal_index;
+        wallet_index <=> root.selected_wallet_index;
+        amount_text <=> root.deposit_amount;
+        note_text <=> root.deposit_note;
+        amount_preview: root.amount_preview;
+        error_text: root.form_error;
+        available_for_selected_str: root.selected_goal_saved_str;
+        selected_is_locked: root.selected_is_locked;
+        close => { root.show_withdraw_dialog = false; root.deposit_amount = ""; root.deposit_note = ""; root.amount_preview = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        amount_edited(txt) => { root.update_amount_preview(txt); }
+        goal_picked(idx) => { root.select_deposit_goal(idx); }
+        submit => { root.save_withdrawal(); }
+    }
+
+    if (root.show_transfer_dialog): TransferDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        goal_choices: root.goal_choices;
+        from_index <=> root.transfer_from_index;
+        to_index <=> root.transfer_to_index;
+        from_is_locked: root.transfer_from_locked;
+        amount_text <=> root.deposit_amount;
+        note_text <=> root.deposit_note;
+        amount_preview: root.amount_preview;
+        error_text: root.form_error;
+        transfer_25_str: root.transfer_25_str;
+        transfer_50_str: root.transfer_50_str;
+        transfer_all_str: root.transfer_all_str;
+        close => { root.show_transfer_dialog = false; root.deposit_amount = ""; root.deposit_note = ""; root.amount_preview = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        amount_edited(txt) => { root.update_amount_preview(txt); }
+        from_picked(idx) => { root.select_transfer_from(idx); }
+        to_picked(idx) => { root.select_transfer_to(idx); }
+        submit => { root.save_transfer(); }
+    }
+
+    if (root.show_goal_dialog): GoalFormDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        is_editing: root.goal_form_editing;
+        name_text <=> root.goal_name;
+        target_text <=> root.goal_target;
+        icon_id <=> root.goal_icon_id;
+        accent_index <=> root.goal_accent_index;
+        deadline_choice <=> root.goal_deadline_choice;
+        target_preview: root.amount_preview;
+        error_text: root.form_error;
+        close => { root.show_goal_dialog = false; root.amount_preview = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        target_edited(txt) => { root.update_amount_preview(txt); }
+        deadline_changed(d) => { root.goal_deadline_changed(d); }
+        submit => { root.submit_goal_form(); }
+    }
+
+    if (root.show_plan_dialog): RecurringPlanDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        goal_choices: root.goal_choices;
+        selected_goal_index <=> root.selected_goal_index;
+        plan_name <=> root.plan_name;
+        amount_text <=> root.plan_amount;
+        freq_index <=> root.plan_freq_index;
+        wallet_index <=> root.selected_wallet_index;
+        due_now <=> root.plan_due_now;
+        amount_preview: root.amount_preview;
+        error_text: root.form_error;
+        close => { root.show_plan_dialog = false; root.amount_preview = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        amount_edited(txt) => { root.update_amount_preview(txt); }
+        submit => { root.save_recurring_plan(); }
+    }
+
+    if (root.show_pin_setup_dialog): PinSetupDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        has_existing_pin: root.has_pin;
+        current_pin <=> root.pin_current;
+        new_pin <=> root.pin_new;
+        confirm_pin <=> root.pin_confirm;
+        error_text: root.form_error;
+        close => { root.show_pin_setup_dialog = false; root.pin_current = ""; root.pin_new = ""; root.pin_confirm = ""; root.form_error = ""; root.dismiss_keyboard(); }
+        submit => { root.save_pin_setup(); }
+        disable_pin => { root.disable_pin_setup(); }
+    }
+
+    if (root.show_confirm_dialog): ConfirmDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        title: root.confirm_title;
+        message: root.confirm_message;
+        confirm_label: root.confirm_button_label;
+        is_destructive: root.confirm_destructive;
+        close => { root.show_confirm_dialog = false; root.dismiss_keyboard(); }
+        confirm => { root.confirm_action(); }
+    }
+
+    if (root.is_locked): PinLockOverlay {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: root.safe-area-insets.bottom;
+        pin_length: root.pin_input_len;
+        error_text: root.pin_lock_error;
+        profile_name: root.profile_name;
+        digit_pressed(d) => { root.pin_digit(d); }
+        backspace_pressed => { root.pin_backspace(); }
+        clear_pressed => { root.pin_clear(); }
+        submit_pressed => { root.pin_submit(); }
+    }
+    }
+}

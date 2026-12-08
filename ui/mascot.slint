@@ -1,0 +1,401 @@
+import { Theme } from "theme.slint";
+
+export component SakuMascot inherits Rectangle {
+    in property <int> level: 1;
+    in property <int> mood: 0; // 0: happy idle, 1: excited, 2: love, 3: sleepy
+    in property <bool> levelup: false;
+    in property <bool> poke_hop: false;
+    in property <bool> active: true;
+    callback poked();
+
+    width: 146px;
+    height: 146px;
+    background: transparent;
+
+    private property <bool> anim_on: root.active && Theme.anim_tier >= 1;
+    private property <bool> rich_on: root.active && Theme.anim_tier >= 2;
+
+    // Bounded VSync-locked phase clocks (0.0 .. 1.0)
+    private property <float> t_hop: root.anim_on ? (mod(animation-tick(), 1.6s) / 1.6s) : 0.0;
+    private property <float> t_sway: root.anim_on ? (mod(animation-tick(), 3.2s) / 3.2s) : 0.0;
+    private property <float> t_hello: root.rich_on ? (mod(animation-tick(), 4.8s) / 4.8s) : 0.0;
+    private property <float> t_wave_fast: root.rich_on ? (mod(animation-tick(), 0.42s) / 0.42s) : 0.0;
+    private property <float> t_blink: root.anim_on ? (mod(animation-tick(), 3.6s) / 3.6s) : 0.0;
+    private property <float> t_look: root.rich_on ? (mod(animation-tick(), 5.4s) / 5.4s) : 0.0;
+    private property <float> t_orbit: root.rich_on ? (mod(animation-tick(), 12.0s) / 12.0s) : 0.0;
+    private property <float> t_rise1: root.rich_on ? (mod(animation-tick(), 1.7s) / 1.7s) : 0.0;
+    private property <float> t_rise2: root.rich_on ? (mod(animation-tick(), 2.1s) / 2.1s) : 0.0;
+
+    // Discrete spring impulse when poked or depositing
+    private property <length> impulse_y: (root.poke_hop || root.levelup) ? -12px : 0px;
+    animate impulse_y {
+        duration: Theme.animations_enabled ? 200ms : 1ms;
+        easing: ease-out;
+    }
+
+    // Kinematics
+    private property <float> bounce_wave: root.anim_on ? abs(sin(180deg * root.t_hop)) : 0.0;
+    private property <length> idle_y: root.mood == 3
+        ? (root.anim_on ? sin(360deg * root.t_sway) * 2.2px : 0px)
+        : (root.mood == 1 || root.levelup)
+            ? (-bounce_wave * 8.5px)
+            : (-bounce_wave * 5.2px);
+    private property <length> sway_x: root.anim_on ? (sin(360deg * root.t_sway) * (root.mood == 3 ? 1.5px : 3.2px)) : 0px;
+    private property <length> secondary_y: root.anim_on ? (sin(360deg * root.t_hop - 55deg) * 2.6px) : 0px;
+    private property <length> secondary_sway: root.anim_on ? (sin(360deg * root.t_sway - 40deg) * 1.8px) : 0px;
+    private property <float> step_wave: root.anim_on ? sin(360deg * root.t_hop) : 0.0;
+    private property <angle> orbit_angle: 360deg * root.t_orbit;
+
+    private property <bool> is_blinking: root.anim_on && root.t_blink > 0.945;
+    private property <bool> is_waving: (root.mood == 1 || root.levelup) || (root.mood == 0 && root.anim_on && root.t_hello > 0.72);
+    private property <bool> left_arm_up: root.mood == 1 || root.levelup;
+    private property <length> look_x: root.anim_on ? (sin(360deg * root.t_look) * 2.2px) : 0px;
+
+    private property <length> body_cx: 73px + root.sway_x;
+    private property <length> body_cy: 84px + root.idle_y + root.impulse_y;
+    private property <length> lift: max(0px, 84px - root.body_cy);
+
+    private property <length> petal_radius: 42px
+        + (root.levelup || root.mood == 1 ? 4px : 0px)
+        + (root.anim_on ? sin(360deg * root.t_sway) * 1.2px : 0px);
+
+    // 1. Dynamic Ground Shadow
+    Rectangle {
+        width: max(36px, 62px - root.lift * 0.9);
+        height: 11px;
+        x: root.body_cx - self.width / 2;
+        y: 128px;
+        border-radius: 5.5px;
+        background: #9c5e38;
+        opacity: max(0.08, 0.22 - root.lift / 100px);
+    }
+
+    // 2. 12 Smoothly Orbiting Golden Sunflower Petals (Lv. 2+)
+    if (root.level >= 2): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        for p_idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]: Rectangle {
+            width: 15px;
+            height: 15px;
+            border-radius: 7.5px;
+            background: mod(p_idx, 2) == 0 ? #ffd765 : #ffc444;
+            border-width: 2px;
+            border-color: #a85f3d;
+            x: root.body_cx + cos(p_idx * 30deg + root.orbit_angle) * root.petal_radius - 7.5px;
+            y: root.body_cy + sin(p_idx * 30deg + root.orbit_angle) * root.petal_radius - 7.5px;
+        }
+    }
+
+    // 3. Articulated Tippy-Tap Feet
+    Image {
+        width: 22px;
+        height: 17px;
+        x: root.body_cx - 24px - abs(root.step_wave) * 1.4px;
+        y: root.body_cy + 29px - max(0.0, root.step_wave) * 3.5px;
+        source: @image-url("assets/mascot-foot-l.svg");
+        image-fit: contain;
+    }
+    Image {
+        width: 22px;
+        height: 17px;
+        x: root.body_cx + 2px + abs(root.step_wave) * 1.4px;
+        y: root.body_cy + 29px - max(0.0, -root.step_wave) * 3.5px;
+        source: @image-url("assets/mascot-foot-r.svg");
+        image-fit: contain;
+    }
+
+    // 4. Articulated Waving Arms
+    if (!root.left_arm_up): Image {
+        width: 24px;
+        height: 27px;
+        x: root.body_cx - 53px;
+        y: root.body_cy - 6px + (root.anim_on ? sin(360deg * root.t_hop - 45deg) * 3.2px : 0px);
+        source: @image-url("assets/mascot-arm-l.svg");
+        image-fit: contain;
+    }
+    if (root.left_arm_up): Image {
+        width: 24px;
+        height: 30px;
+        x: root.body_cx - 52px + (root.anim_on ? cos(360deg * root.t_wave_fast) * 2.4px : 0px);
+        y: root.body_cy - 20px + (root.anim_on ? sin(360deg * root.t_wave_fast) * 3.8px : 0px);
+        source: @image-url("assets/mascot-arm-l-up.svg");
+        image-fit: contain;
+    }
+
+    if (!root.is_waving): Image {
+        width: 24px;
+        height: 27px;
+        x: root.body_cx + 29px;
+        y: root.body_cy - 6px + (root.anim_on ? sin(360deg * root.t_hop - 45deg) * 3.2px : 0px);
+        source: @image-url("assets/mascot-arm-r.svg");
+        image-fit: contain;
+    }
+    if (root.is_waving): Image {
+        width: 24px;
+        height: 30px;
+        x: root.body_cx + 28px + (root.anim_on ? sin(360deg * root.t_wave_fast) * 3.5px : 0px);
+        y: root.body_cy - 21px + (root.anim_on ? cos(360deg * root.t_wave_fast) * 4.0px : 0px);
+        source: @image-url("assets/mascot-arm-r-up.svg");
+        image-fit: contain;
+    }
+
+    // 5. Plump Golden Coin Body (fixed 78x78 for crisp cached SVG)
+    Image {
+        width: 78px;
+        height: 78px;
+        x: root.body_cx - 39px;
+        y: root.body_cy - 39px;
+        source: @image-url("assets/mascot-body.svg");
+        image-fit: contain;
+    }
+
+    // 6. Articulated Sprout on Head (follow-through lag)
+    Image {
+        width: 42px;
+        height: 30px;
+        x: root.body_cx - 19px + root.secondary_sway;
+        y: root.body_cy - 61px + root.secondary_y;
+        source: @image-url("assets/mascot-sprout.svg");
+        image-fit: contain;
+    }
+
+    // 7. Living Animated Face
+    // Rosy Blush Cheeks
+    Rectangle {
+        width: 12px;
+        height: 7px;
+        x: root.body_cx - 26px + root.look_x * 0.4;
+        y: root.body_cy + 5px;
+        border-radius: 3.5px;
+        background: root.mood == 2 ? #ff7b93 : #e99578;
+        opacity: root.mood == 2 ? 0.85 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
+    }
+    Rectangle {
+        width: 12px;
+        height: 7px;
+        x: root.body_cx + 14px + root.look_x * 0.4;
+        y: root.body_cy + 5px;
+        border-radius: 3.5px;
+        background: root.mood == 2 ? #ff7b93 : #e99578;
+        opacity: root.mood == 2 ? 0.85 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
+    }
+
+    // Mood 0: Blinking Glossy Eyes with Catchlights
+    if (root.mood == 0): Rectangle {
+        x: root.body_cx - 18px + root.look_x;
+        y: root.body_cy - 8px + (root.is_blinking ? 4px : 0px);
+        width: 8px;
+        height: root.is_blinking ? 2px : 10px;
+        border-radius: 4px;
+        background: #5a3e30;
+        if (!root.is_blinking): Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 2.5px;
+            height: 2.5px;
+            border-radius: 1.25px;
+            background: #fffdf7;
+        }
+    }
+    if (root.mood == 0): Rectangle {
+        x: root.body_cx + 10px + root.look_x;
+        y: root.body_cy - 8px + (root.is_blinking ? 4px : 0px);
+        width: 8px;
+        height: root.is_blinking ? 2px : 10px;
+        border-radius: 4px;
+        background: #5a3e30;
+        if (!root.is_blinking): Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 2.5px;
+            height: 2.5px;
+            border-radius: 1.25px;
+            background: #fffdf7;
+        }
+    }
+
+    // Mood 1/2/3 Eyes
+    if (root.mood == 1): Image {
+        width: 46px;
+        height: 16px;
+        x: root.body_cx - 23px;
+        y: root.body_cy - 11px + (root.anim_on ? sin(360deg * root.t_wave_fast) * 1.2px : 0px);
+        source: @image-url("assets/mascot-eyes-star.svg");
+        image-fit: contain;
+    }
+    if (root.mood == 2): Image {
+        width: 46px;
+        height: 14px;
+        x: root.body_cx - 23px;
+        y: root.body_cy - 9px;
+        source: @image-url("assets/mascot-eyes-love.svg");
+        image-fit: contain;
+    }
+    if (root.mood == 3): Image {
+        width: 46px;
+        height: 14px;
+        x: root.body_cx - 23px;
+        y: root.body_cy - 8px;
+        source: @image-url("assets/mascot-eyes-sleepy.svg");
+        image-fit: contain;
+    }
+
+    // Mouths
+    if (root.mood == 0): Image {
+        width: 22px;
+        height: 11px;
+        x: root.body_cx - 11px + root.look_x * 0.3;
+        y: root.body_cy + 8px;
+        source: @image-url("assets/mascot-mouth-happy.svg");
+        image-fit: contain;
+    }
+    if (root.mood == 1): Image {
+        width: 24px;
+        height: 15px;
+        x: root.body_cx - 12px;
+        y: root.body_cy + 7px;
+        source: @image-url("assets/mascot-mouth-laugh.svg");
+        image-fit: contain;
+    }
+    if (root.mood == 2): Image {
+        width: 24px;
+        height: 11px;
+        x: root.body_cx - 12px;
+        y: root.body_cy + 8px;
+        source: @image-url("assets/mascot-mouth-cat.svg");
+        image-fit: contain;
+    }
+    if (root.mood == 3): Rectangle {
+        private property <length> yawn: root.anim_on ? (sin(360deg * root.t_sway) * 1.2px) : 0px;
+        width: 7px + yawn;
+        height: 7px + yawn;
+        x: root.body_cx - self.width / 2;
+        y: root.body_cy + 9px;
+        border-radius: self.width / 2;
+        background: #e27a66;
+        border-width: 1.8px;
+        border-color: #a85f3d;
+    }
+
+    // 8. Floating Golden Crown (Lv. 3+)
+    if (root.level >= 3): Image {
+        width: 36px;
+        height: 27px;
+        x: root.body_cx - 18px + root.secondary_sway * 1.1;
+        y: root.body_cy - 63px + root.secondary_y * 1.25;
+        source: @image-url("assets/saku-mascot-crown.svg");
+        image-fit: contain;
+    }
+
+    // 9. Twinkling Sparkles (Lv. 4+ or Excited/Level-Up)
+    if (root.level >= 4 || root.mood == 1 || root.levelup): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        Image {
+            width: 16px;
+            height: 16px;
+            x: 11px;
+            y: 26px - (root.anim_on ? sin(360deg * root.t_rise1) * 4px : 0px);
+            opacity: root.anim_on ? (0.45 + 0.55 * abs(sin(180deg * root.t_rise1))) : 0.85;
+            source: @image-url("assets/mascot-sparkle.svg");
+            image-fit: contain;
+        }
+        Image {
+            width: 14px;
+            height: 14px;
+            x: 120px;
+            y: 22px - (root.anim_on ? sin(360deg * root.t_rise2) * 4px : 0px);
+            opacity: root.anim_on ? (0.35 + 0.65 * abs(sin(180deg * root.t_rise2 + 60deg))) : 0.85;
+            source: @image-url("assets/mascot-sparkle.svg");
+            image-fit: contain;
+        }
+        Image {
+            width: 13px;
+            height: 13px;
+            x: 124px;
+            y: 100px - (root.anim_on ? cos(360deg * root.t_rise1) * 3px : 0px);
+            opacity: root.anim_on ? (0.35 + 0.65 * abs(cos(180deg * root.t_rise1))) : 0.75;
+            source: @image-url("assets/mascot-sparkle.svg");
+            image-fit: contain;
+        }
+        Image {
+            width: 12px;
+            height: 12px;
+            x: 12px;
+            y: 104px - (root.anim_on ? cos(360deg * root.t_rise2) * 3px : 0px);
+            opacity: root.anim_on ? (0.35 + 0.65 * abs(sin(180deg * root.t_rise2))) : 0.75;
+            source: @image-url("assets/mascot-sparkle.svg");
+            image-fit: contain;
+        }
+    }
+
+    // Floating Hearts (Love Mood)
+    if (root.mood == 2): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        Image {
+            width: 15px;
+            height: 15px;
+            x: 112px + (root.anim_on ? sin(360deg * root.t_rise1) * 5px : 0px);
+            y: 42px - root.t_rise1 * 32px;
+            opacity: 1.0 - root.t_rise1 * 0.85;
+            source: @image-url("assets/mascot-heart.svg");
+            image-fit: contain;
+        }
+        Image {
+            width: 13px;
+            height: 13px;
+            x: 18px + (root.anim_on ? cos(360deg * root.t_rise2) * 4px : 0px);
+            y: 48px - root.t_rise2 * 28px;
+            opacity: 1.0 - root.t_rise2 * 0.85;
+            source: @image-url("assets/mascot-heart.svg");
+            image-fit: contain;
+        }
+    }
+
+    // Floating Zzz (Sleepy Mood)
+    if (root.mood == 3): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        Text {
+            text: "Z";
+            color: Theme.hero_text;
+            font-size: 13px;
+            font-weight: 800;
+            x: 112px + root.t_rise1 * 10px;
+            y: 38px - root.t_rise1 * 26px;
+            opacity: 1.0 - root.t_rise1 * 0.9;
+        }
+        Text {
+            text: "z";
+            color: Theme.hero_subtext;
+            font-size: 10px;
+            font-weight: 800;
+            x: 120px + root.t_rise2 * 8px;
+            y: 32px - root.t_rise2 * 24px;
+            opacity: 1.0 - root.t_rise2 * 0.9;
+        }
+    }
+
+    // 10. Full Interactive Touch Target
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.poked(); }
+    }
+}

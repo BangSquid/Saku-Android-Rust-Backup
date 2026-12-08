@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <g stroke="#A85F3D" stroke-width="2.4" stroke-linejoin="round">
+    <ellipse cx="64" cy="18" rx="7" ry="14" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(30 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(60 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(90 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(120 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(150 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(180 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(210 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(240 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(270 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(300 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="18" rx="7" ry="14" transform="rotate(330 64 64)" fill="#FFC950"/>
+  </g>
+</svg>

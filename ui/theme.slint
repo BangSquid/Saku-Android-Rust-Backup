@@ -1,0 +1,214 @@
+export struct GoalItem {
+    id: int,
+    name: string,
+    icon_id: int,
+    saved_text: string,
+    target_text: string,
+    remaining_text: string,
+    pace_text: string,
+    progress_text: string,
+    progress: int,
+    is_complete: bool,
+    can_withdraw: bool,
+    pinned: bool,
+    locked: bool,
+    archived: bool,
+    accent_index: int,
+    saved_raw_str: string,
+    remaining_raw_str: string,
+    deadline_days_choice: int,
+}
+
+export struct ActivityItem {
+    id: int,
+    title: string,
+    subtitle: string,
+    amount: string,
+    icon_id: int,
+    kind: int,
+    is_expense: bool,
+    is_transfer: bool,
+}
+
+export struct SavingDay {
+    label: string,
+    saved: bool,
+    is_today: bool,
+    is_future: bool,
+    amount_text: string,
+    bar_percent: int,
+}
+
+export struct BadgeItem {
+    title: string,
+    desc: string,
+    progress_text: string,
+    unlocked: bool,
+    icon_kind: int,
+    progress: int,
+}
+
+export struct GoalChoice {
+    id: int,
+    name: string,
+    icon_id: int,
+    balance_text: string,
+    remaining_str: string,
+    saved_str: string,
+    locked: bool,
+}
+
+export struct GoalShareItem {
+    name: string,
+    icon_id: int,
+    percent: int,
+    amount_text: string,
+    accent_index: int,
+}
+
+export struct RecurringPlanItem {
+    id: int,
+    name: string,
+    goal_name: string,
+    icon_id: int,
+    amount_text: string,
+    freq_label: string,
+    due_text: string,
+    is_due: bool,
+    active: bool,
+}
+
+export struct WalletStatItem {
+    label: string,
+    amount_text: string,
+    percent: int,
+    wallet_index: int,
+}
+
+export struct BackupItem {
+    filename: string,
+    label: string,
+}
+
+export global Theme {
+    callback request_soft_keyboard();
+    callback dismiss_soft_keyboard();
+
+    in-out property <bool> dark_mode: false;
+    // 0: Mentari (Cream/Honey), 1: Matcha (Sage/Mint), 2: Sakura (Blush/Berry), 3: Langit (Cloud/Sky)
+    in-out property <int> palette_index: 0;
+    // 0: Hemat (Low-End / Off), 1: Ringan (Smooth Essential), 2: Penuh (60 FPS Full)
+    in-out property <int> anim_tier: 2;
+    in-out property <bool> animations_enabled: true;
+    out property <bool> rich_animations: root.anim_tier >= 2;
+
+    out property <color> page: root.dark_mode
+        ? (root.palette_index == 1 ? #161c17 : root.palette_index == 2 ? #1d161b : root.palette_index == 3 ? #151922 : #191619)
+        : (root.palette_index == 1 ? #f3f7ee : root.palette_index == 2 ? #fff3f6 : root.palette_index == 3 ? #f1f7fe : #fff6ea);
+
+    out property <color> surface: root.dark_mode
+        ? (root.palette_index == 1 ? #202822 : root.palette_index == 2 ? #281f26 : root.palette_index == 3 ? #1e2431 : #242024)
+        : #ffffff;
+
+    out property <color> surface_soft: root.dark_mode
+        ? (root.palette_index == 1 ? #263029 : root.palette_index == 2 ? #30252d : root.palette_index == 3 ? #242c3b : #2b262b)
+        : (root.palette_index == 1 ? #f8fbf4 : root.palette_index == 2 ? #fff9fb : root.palette_index == 3 ? #f7fafe : #fffaf3);
+
+    out property <color> surface_warm: root.dark_mode
+        ? (root.palette_index == 1 ? #2d382c : root.palette_index == 2 ? #3c2a34 : root.palette_index == 3 ? #273245 : #362c28)
+        : (root.palette_index == 1 ? #e7f1dc : root.palette_index == 2 ? #ffe6ee : root.palette_index == 3 ? #e2f0fd : #ffefd2);
+
+    out property <color> surface_tint: root.dark_mode
+        ? (root.palette_index == 1 ? #263329 : root.palette_index == 2 ? #352731 : root.palette_index == 3 ? #232d40 : #2c3128)
+        : (root.palette_index == 1 ? #eaf3e1 : root.palette_index == 2 ? #fcebf0 : root.palette_index == 3 ? #e8f3fe : #eaf0df);
+
+    out property <color> surface_badge: root.dark_mode ? #382f32 : #faecda;
+
+    out property <color> border: root.dark_mode
+        ? (root.palette_index == 1 ? #38463a : root.palette_index == 2 ? #4b3744 : root.palette_index == 3 ? #344158 : #483f45)
+        : (root.palette_index == 1 ? #d6e4ca : root.palette_index == 2 ? #f2d5df : root.palette_index == 3 ? #cfe1f5 : #ecdcca);
+
+    out property <color> shadow_card: root.dark_mode ? #0e0c0f : #e8d5c1;
+    out property <color> track: root.dark_mode ? #3a343b : #efe8de;
+
+    out property <color> hero_top: root.dark_mode
+        ? (root.palette_index == 1 ? #2f4333 : root.palette_index == 2 ? #4c2d3d : root.palette_index == 3 ? #283c5c : #533a2e)
+        : (root.palette_index == 1 ? #cde5b6 : root.palette_index == 2 ? #ffc7d6 : root.palette_index == 3 ? #bfe0ff : #ffd6a5);
+
+    out property <color> hero_bottom: root.dark_mode
+        ? (root.palette_index == 1 ? #233126 : root.palette_index == 2 ? #38202c : root.palette_index == 3 ? #1e2c44 : #3d2b24)
+        : (root.palette_index == 1 ? #e7f3d4 : root.palette_index == 2 ? #ffe3ec : root.palette_index == 3 ? #e3f1ff : #ffe9c4);
+
+    out property <color> hero_cloud: root.dark_mode
+        ? (root.palette_index == 1 ? #3b5240 : root.palette_index == 2 ? #613c4f : root.palette_index == 3 ? #344c72 : #654a3d)
+        : #fff7eb;
+
+    out property <color> hero_shadow: root.dark_mode
+        ? #130e10
+        : (root.palette_index == 1 ? #9eb887 : root.palette_index == 2 ? #d892a7 : root.palette_index == 3 ? #8eb8e2 : #d4966a);
+
+    out property <color> hero_text: root.dark_mode ? #f7ebe0 : #4b3428;
+    out property <color> hero_subtext: root.dark_mode ? #dec4b0 : #7d5642;
+
+    out property <color> text_primary: root.dark_mode ? #f6ebe2 : #45352d;
+    out property <color> text_body: root.dark_mode ? #e6d9d0 : #513e35;
+    out property <color> text_muted: root.dark_mode ? #bfa9a2 : #8d7466;
+    out property <color> text_subtle: root.dark_mode ? #9b8c95 : #b09f93;
+
+    out property <color> primary_btn: root.dark_mode
+        ? (root.palette_index == 1 ? #9cc97f : root.palette_index == 2 ? #f29ab4 : root.palette_index == 3 ? #7ebcf5 : #ffcf6e)
+        : (root.palette_index == 1 ? #a8d489 : root.palette_index == 2 ? #ffb4ca : root.palette_index == 3 ? #8fc8ff : #ffd773);
+
+    out property <color> primary_btn_pressed: root.dark_mode
+        ? (root.palette_index == 1 ? #82b067 : root.palette_index == 2 ? #da7c98 : root.palette_index == 3 ? #64a3de : #eab652)
+        : (root.palette_index == 1 ? #90be72 : root.palette_index == 2 ? #f29ab4 : root.palette_index == 3 ? #74b2ee : #f2c256);
+
+    out property <color> primary_btn_shadow: root.dark_mode
+        ? #130f10
+        : (root.palette_index == 1 ? #7da362 : root.palette_index == 2 ? #d57e98 : root.palette_index == 3 ? #629bd3 : #d99f45);
+
+    out property <color> primary_btn_text: root.dark_mode ? #2c1e15 : #4e3427;
+
+    out property <color> accent: root.dark_mode
+        ? (root.palette_index == 1 ? #94c87a : root.palette_index == 2 ? #f495b3 : root.palette_index == 3 ? #7dbef8 : #f0a875)
+        : (root.palette_index == 1 ? #6c9954 : root.palette_index == 2 ? #d15d82 : root.palette_index == 3 ? #4987c9 : #c86d44);
+
+    out property <color> accent_soft: root.dark_mode
+        ? (root.palette_index == 1 ? #2d3e2e : root.palette_index == 2 ? #482d3b : root.palette_index == 3 ? #273952 : #44312b)
+        : (root.palette_index == 1 ? #e4f2da : root.palette_index == 2 ? #ffe3ec : root.palette_index == 3 ? #e1f0ff : #fce6d6);
+
+    out property <color> on_accent: root.dark_mode ? #1e1714 : #ffffff;
+
+    out property <color> income_text: root.dark_mode ? #a9d68e : #567d46;
+    out property <color> income_bg: root.dark_mode ? #293827 : #e5f1dc;
+    out property <color> expense_text: root.dark_mode ? #ff9e95 : #b94c42;
+    out property <color> expense_bg: root.dark_mode ? #45292d : #fde2df;
+    out property <color> transfer_text: root.dark_mode ? #96cbff : #3f76b5;
+    out property <color> transfer_bg: root.dark_mode ? #243449 : #e1effe;
+
+    pure public function goal_accent(idx: int) -> color {
+        if (idx == 1) { return #7ea85a; }
+        if (idx == 2) { return #e3826b; }
+        if (idx == 3) { return #5c9ce0; }
+        if (idx == 4) { return #9d7bd8; }
+        if (idx == 5) { return #e66e89; }
+        return #e6a139;
+    }
+
+    pure public function goal_accent_soft(idx: int) -> color {
+        if (root.dark_mode) {
+            if (idx == 1) { return #2c3927; }
+            if (idx == 2) { return #422b29; }
+            if (idx == 3) { return #243347; }
+            if (idx == 4) { return #352b45; }
+            if (idx == 5) { return #432833; }
+            return #3f3322;
+        }
+        if (idx == 1) { return #e8f3dc; }
+        if (idx == 2) { return #fde7e1; }
+        if (idx == 3) { return #e3f0fd; }
+        if (idx == 4) { return #efe7fb; }
+        if (idx == 5) { return #fde4eb; }
+        return #fff0d1;
+    }
+}

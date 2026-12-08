@@ -1,0 +1,61 @@
+# Saku — teman nabung (v0.5.0)
+
+Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
+
+## Unduh APK Android
+
+- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.5.0-android.apk`, Android 8.0+ / `arm64-v8a`) di halaman Releases: https://github.com/BangSquid/saku-teman-nabung/releases/latest
+
+## Fitur Saku 0.5.0
+
+- **Maskot Interaktif 60 FPS, Transisi Halus & Mode Performa 3-Tingkat**:
+  - Pilihan **Hemat** (ramah perangkat low-end, nol animasi idle), **Ringan** (animasi inti halus), dan **Penuh** (animasi 60 FPS penuh dengan kilau shimmer, kunang-kunang ambient, dan awan 2.5D).
+  - Transisi arah antar menu & subtab (*PageTransition*), bar segmen dengan pil meluncur halus (*SakuSegmentedBar*), animasi kemunculan modal, dan penonaktifan otomatis tick animasi latar saat gulir daftar atau mengetik agar tetap responsif & hemat baterai.
+  - Maskot koin bunga matahari 6 level evolusi (*Tunas Kecil* → *Sultan Matahari*) yang dapat diketuk untuk berganti ekspresi.
+- **Keamanan & Privasi Lokal**:
+  - **Brankas Terenkripsi ChaCha20-Poly1305 + PBKDF2-SHA256**: Saat PIN diaktifkan, seluruh isi `savings.json`, `.json.bak`, dan file backup JSON dienkripsi autentik dengan kunci dari PIN (100.000 iterasi PBKDF2-HMAC-SHA256 + salt CSPRNG OS 16-byte + nonce CSPRNG 12-byte baru di setiap penyimpanan) serta verifikasi integritas tag Poly1305 dan zeroization memori.
+  - **Auto-Kunci & Privasi Layar Android**: Mengunci brankas dan membersihkan data di RAM otomatis saat aplikasi pindah ke latar belakang (`Pause`/`Stop`), serta memasang `FLAG_SECURE` di Android untuk mencegah tangkapan layar dan kebocoran pratinjau *Recent Apps*.
+  - **Validasi PIN Ketat & Lockout Persisten**: Menolak PIN lemah (digit kembar `0000` atau berurutan `1234`) dan menerapkan jeda salah progresif yang tersimpan aman.
+  - **Navigasi & Ergonomi Android Native**: Menghormati *safe-area insets* (notch/status bar/gesture bar), menyesuaikan tata letak saat keyboard virtual muncul, mendukung tombol/gestur **Back** Android untuk menutup dialog atau kembali ke Beranda, dan menata aksi target agar nyaman disentuh jempol.
+  - **Kunci Target (Anti Impulsif)**: Kunci target tabungan agar penarikan dan pemindahan saldo diblokir sementara hingga kunci dibuka.
+  - **Penyimpanan Anti Korupsi & Backup**: Penulisan atomik `.tmp` → `sync_all` → `.bak` dengan auto-pemulihan jika file utama rusak, serta daftar cadangan lokal 1-klik **Pulihkan**.
+  - **Hardening Manifest Android**: `android:allowBackup="false"`, `dataExtractionRules` & `backup_rules` memblokir transfer cloud/kabel, `android:usesCleartextTraffic="false"`, `android:debuggable="false"`, `FLAG_SECURE`, dan zero network permissions.
+- **Fitur Nabung Serius**:
+  - **Jadwal Nabung Rutin**: Rencana setoran harian, mingguan, atau bulanan dengan pengingat jatuh tempo di Beranda (1-klik *Setor* atau *Lewati*).
+  - **4 Sumber Dompet**: Lacak asal dana (*Tunai*, *Bank*, *E-Wallet*, *Investasi*) beserta grafik distribusi sumber dana di tab Statistik.
+  - **Arsip Target Impian**: Simpan target yang sudah selesai atau ingin diparkir di subtab Arsip tanpa menghilangkan riwayat transaksi.
+  - **Filter Periode & Ekspor CSV (Excel)**: Filter riwayat (*Semua Tgl*, *7 Hari*, *Bulan Ini*, *90 Hari*) dan ekspor laporan CSV UTF-8 dengan perlindungan *formula injection*.
+  - **Dukungan Nominal Besar (`u64`)**: Bebas overflow hingga ratusan triliun Rupiah (memperbaiki batas 2,14M di versi sebelumnya).
+
+## Jalankan preview desktop
+
+```powershell
+cargo run --bin saku-preview
+```
+
+Di Windows, data preview tersimpan di `%LOCALAPPDATA%\Saku\savings.json`.
+
+## Jalankan pengujian
+
+```powershell
+cargo test --lib
+```
+
+## Bangun & pasang APK Android (Windows)
+
+Prasyarat:
+- Target Rust Android: `rustup target add aarch64-linux-android`
+- `cargo-apk2`: `cargo install cargo-apk2 --locked`
+- Android SDK Platform 35, Build-Tools 35.0.1, dan NDK r30 (`30.0.16248370`)
+
+Jalankan skrip build otomatis:
+
+```powershell
+.\build-apk.ps1
+```
+
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.5.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
+
+```powershell
+adb install -r dist\Saku-v0.5.0-android.apk
+```

@@ -1,0 +1,13 @@
+/target/
+/dist/
+*.tmp
+*.bak
+*.corrupt-*
+*.keystore
+*.jks
+*.p12
+*.pem
+*.apk
+.env
+.env.*
+.cargo/config.toml

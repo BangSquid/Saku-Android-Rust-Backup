@@ -1,0 +1,498 @@
+import { Theme } from "theme.slint";
+
+export component GoalCategoryIcon inherits Rectangle {
+    in property <int> icon_id: 0;
+    in property <length> icon_size: 26px;
+
+    width: root.icon_size;
+    height: root.icon_size;
+    background: transparent;
+
+    if (root.icon_id == 0): Image { width: 100%; height: 100%; source: @image-url("assets/saku-sunflower.svg"); image-fit: contain; }
+    if (root.icon_id == 1): Image { width: 100%; height: 100%; source: @image-url("assets/cat-travel.svg"); image-fit: contain; }
+    if (root.icon_id == 2): Image { width: 100%; height: 100%; source: @image-url("assets/cat-home.svg"); image-fit: contain; }
+    if (root.icon_id == 3): Image { width: 100%; height: 100%; source: @image-url("assets/cat-car.svg"); image-fit: contain; }
+    if (root.icon_id == 4): Image { width: 100%; height: 100%; source: @image-url("assets/cat-study.svg"); image-fit: contain; }
+    if (root.icon_id == 5): Image { width: 100%; height: 100%; source: @image-url("assets/cat-laptop.svg"); image-fit: contain; }
+    if (root.icon_id == 6): Image { width: 100%; height: 100%; source: @image-url("assets/cat-phone.svg"); image-fit: contain; }
+    if (root.icon_id == 7): Image { width: 100%; height: 100%; source: @image-url("assets/cat-gift.svg"); image-fit: contain; }
+    if (root.icon_id == 8): Image { width: 100%; height: 100%; source: @image-url("assets/cat-heart.svg"); image-fit: contain; }
+    if (root.icon_id == 9): Image { width: 100%; height: 100%; source: @image-url("assets/cat-shield.svg"); image-fit: contain; }
+    if (root.icon_id == 10): Image { width: 100%; height: 100%; source: @image-url("assets/cat-bag.svg"); image-fit: contain; }
+    if (root.icon_id >= 11): Image { width: 100%; height: 100%; source: @image-url("assets/cat-paw.svg"); image-fit: contain; }
+}
+
+export component BadgeArtwork inherits Rectangle {
+    in property <int> icon_kind: 0;
+    in property <length> icon_size: 28px;
+    in property <bool> dimmed: false;
+
+    width: root.icon_size;
+    height: root.icon_size;
+    background: transparent;
+    opacity: root.dimmed ? 0.35 : 1.0;
+
+    if (root.icon_kind == 0): Image { width: 100%; height: 100%; source: @image-url("assets/badge-sprout.svg"); image-fit: contain; }
+    if (root.icon_kind == 1): Image { width: 100%; height: 100%; source: @image-url("assets/saku-sunflower.svg"); image-fit: contain; }
+    if (root.icon_kind == 2): Image { width: 100%; height: 100%; source: @image-url("assets/badge-flame.svg"); image-fit: contain; }
+    if (root.icon_kind >= 3): Image { width: 100%; height: 100%; source: @image-url("assets/badge-trophy.svg"); image-fit: contain; }
+}
+
+export component SakuButton inherits Rectangle {
+    in property <string> label: "";
+    in property <color> bg: Theme.primary_btn;
+    in property <color> bg_pressed: Theme.primary_btn_pressed;
+    in property <color> shadow_color: Theme.primary_btn_shadow;
+    in property <color> text_color: Theme.primary_btn_text;
+    in property <bool> enabled: true;
+    in property <bool> has_shadow: true;
+    in property <length> font_size: 12px;
+    in property <image> icon;
+    in property <bool> has_icon: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: self.height / 2;
+    background: transparent;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    Rectangle {
+        x: 0px;
+        y: root.has_shadow && touch.pressed && root.enabled ? 2px : 0px;
+        width: parent.width;
+        height: parent.height - (root.has_shadow ? 2px : 0px);
+        border-radius: parent.height / 2;
+        background: touch.pressed && root.enabled ? root.bg_pressed : root.bg;
+        drop-shadow-color: root.has_shadow ? root.shadow_color : transparent;
+        drop-shadow-blur: 0px;
+        drop-shadow-offset-y: root.has_shadow ? (touch.pressed && root.enabled ? 1px : 3px) : 0px;
+
+        animate y { duration: Theme.animations_enabled ? 90ms : 1ms; easing: ease-out; }
+        animate background { duration: Theme.animations_enabled ? 110ms : 1ms; }
+        animate drop-shadow-offset-y { duration: Theme.animations_enabled ? 90ms : 1ms; }
+
+        HorizontalLayout {
+            alignment: center;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 6px;
+            if (root.has_icon): Rectangle {
+                width: 14px;
+                height: 100%;
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    source: root.icon;
+                    colorize: root.text_color;
+                    image-fit: contain;
+                }
+            }
+            Text {
+                text: root.label;
+                color: root.text_color;
+                font-size: root.font_size;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SakuChip inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> selected: false;
+    in property <color> active_bg: Theme.accent_soft;
+    in property <color> active_border: Theme.accent;
+    in property <color> active_text: Theme.accent;
+    in property <length> font_size: 11px;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 17px;
+    background: root.selected ? root.active_bg : (touch.pressed ? Theme.surface_warm : Theme.surface);
+    border-width: root.selected ? 1.5px : 1px;
+    border-color: root.selected ? root.active_border : Theme.border;
+    animate background { duration: Theme.animations_enabled ? 130ms : 1ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.selected ? root.active_text : Theme.text_body;
+            font-size: root.font_size;
+            font-weight: root.selected ? 800 : 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SakuInput inherits Rectangle {
+    in-out property <string> value: "";
+    in property <string> placeholder: "";
+    in property <bool> numeric: false;
+    in property <bool> secret: false;
+    in property <bool> has_leading_search: false;
+    callback edited(string);
+    callback accepted();
+
+    height: 46px;
+    min-width: 1px;
+    horizontal-stretch: 1;
+    clip: true;
+    forward-focus: input;
+    border-radius: 15px;
+    background: Theme.surface;
+    border-width: input.has-focus ? 1.6px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    animate border-color { duration: Theme.animations_enabled ? 140ms : 1ms; }
+
+    TouchArea {
+        mouse-cursor: text;
+        clicked => {
+            input.focus();
+            Theme.request_soft_keyboard();
+        }
+    }
+
+    if (root.has_leading_search): Image {
+        x: 13px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: @image-url("assets/ui-search.svg");
+        colorize: Theme.text_muted;
+        image-fit: contain;
+    }
+
+    input := TextInput {
+        x: root.has_leading_search ? 34px : 12px;
+        width: max(1px, parent.width - (root.has_leading_search ? (root.value != "" ? 66px : 40px) : (root.value != "" ? 42px : 18px)));
+        height: parent.height;
+        text <=> root.value;
+        color: Theme.text_primary;
+        font-size: 13px;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.secret ? InputType.password : (root.numeric ? InputType.number : InputType.text);
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+        changed has-focus => {
+            if (self.has-focus) {
+                Theme.request_soft_keyboard();
+            }
+        }
+    }
+
+    if (root.value == "" && input.preedit-text == ""): Text {
+        x: root.has_leading_search ? 34px : 12px;
+        width: parent.width - (root.has_leading_search ? 46px : 24px);
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.text_subtle;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+
+    if (root.value != ""): Rectangle {
+        x: parent.width - 34px;
+        y: (parent.height - self.height) / 2;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: clear_touch.pressed ? Theme.surface_warm : transparent;
+        Image {
+            x: 6px;
+            y: 6px;
+            width: 14px;
+            height: 14px;
+            source: @image-url("assets/ui-close.svg");
+            colorize: Theme.text_muted;
+            image-fit: contain;
+        }
+        clear_touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.value = "";
+                root.edited("");
+                input.focus();
+                Theme.request_soft_keyboard();
+            }
+        }
+    }
+}
+
+export component SakuSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 50px;
+    height: 28px;
+    border-radius: 14px;
+    background: root.checked ? Theme.accent : Theme.track;
+    animate background { duration: Theme.animations_enabled ? 180ms : 1ms; easing: ease-in-out; }
+
+    Rectangle {
+        x: root.checked ? 25px : 3px;
+        y: 3px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #ffffff;
+        drop-shadow-color: #00000024;
+        drop-shadow-blur: 2px;
+        drop-shadow-offset-y: 1px;
+        animate x { duration: Theme.animations_enabled ? 200ms : 1ms; easing: ease-in-out; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component SakuCard inherits Rectangle {
+    in property <brush> bg: Theme.surface;
+    in property <color> card_border: Theme.border;
+    in property <length> radius: 22px;
+    in property <bool> soft_shadow: true;
+
+    border-radius: root.radius;
+    background: root.bg;
+    border-width: 1px;
+    border-color: root.card_border;
+    drop-shadow-color: root.soft_shadow ? Theme.shadow_card : transparent;
+    drop-shadow-blur: 0px;
+    drop-shadow-offset-y: root.soft_shadow ? 3px : 0px;
+}
+
+export component ToastBanner inherits Rectangle {
+    in property <string> message: "";
+    in property <int> kind: 0; // 0: success, 1: gold celebration, 2: error, 3: info
+    in property <bool> visible_toast: false;
+    in property <length> top_inset: 0px;
+    callback dismiss();
+
+    x: 16px;
+    y: root.visible_toast ? (12px + root.top_inset) : -72px;
+    height: 46px;
+    border-radius: 23px;
+    opacity: root.visible_toast ? 1.0 : 0.0;
+    background: root.kind == 2 ? Theme.expense_bg : root.kind == 1 ? Theme.surface_warm : root.kind == 3 ? Theme.transfer_bg : Theme.income_bg;
+    border-width: 1.5px;
+    border-color: root.kind == 2 ? Theme.expense_text : root.kind == 1 ? Theme.primary_btn_shadow : root.kind == 3 ? Theme.transfer_text : Theme.income_text;
+    drop-shadow-color: #00000028;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 3px;
+
+    animate y { duration: Theme.animations_enabled ? 260ms : 1ms; easing: ease-out; }
+    animate opacity { duration: Theme.animations_enabled ? 220ms : 1ms; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 12px;
+            background: root.kind == 2 ? Theme.expense_text : root.kind == 1 ? Theme.primary_btn : root.kind == 3 ? Theme.transfer_text : Theme.income_text;
+            Image {
+                x: 5px;
+                y: 5px;
+                width: 14px;
+                height: 14px;
+                source: root.kind == 2 ? @image-url("assets/ui-close.svg") : @image-url("assets/ui-check.svg");
+                colorize: root.kind == 1 ? Theme.primary_btn_text : #ffffff;
+                image-fit: contain;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            color: root.kind == 2 ? Theme.expense_text : root.kind == 1 ? Theme.text_primary : root.kind == 3 ? Theme.transfer_text : Theme.income_text;
+            font-size: 12px;
+            font-weight: 700;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.dismiss(); }
+    }
+}
+
+export component ShimmerProgressBar inherits Rectangle {
+    in property <int> progress: 0;
+    in property <color> fill_color: Theme.accent;
+    in property <color> track_color: Theme.track;
+    in property <length> bar_height: 8px;
+    in property <bool> active: true;
+
+    height: root.bar_height;
+    border-radius: root.bar_height / 2;
+    background: root.track_color;
+    clip: true;
+
+    private property <float> shimmer_t: (root.active && Theme.rich_animations && root.progress > 0)
+        ? (mod(animation-tick(), 3.0s) / 3.0s)
+        : -0.2;
+
+    fill := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * max(0, min(100, root.progress)) / 100;
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.fill_color;
+        clip: true;
+
+        animate width { duration: Theme.animations_enabled ? 420ms : 1ms; easing: ease-out; }
+
+        if (root.active && Theme.rich_animations && root.progress > 0): Rectangle {
+            x: -36px + (parent.width + 72px) * root.shimmer_t;
+            y: 0px;
+            width: 34px;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff58 50%, #ffffff00 100%);
+        }
+    }
+}
+
+export component PageTransition inherits Rectangle {
+    in property <float> slide_dir: 1.0;
+    in property <length> slide_x: 18px;
+    in property <length> slide_y: 8px;
+    in property <length> pad_x: 0px;
+    in property <length> pad_top: 0px;
+    in property <length> pad_bottom: 0px;
+    in property <length> item_spacing: 0px;
+
+    width: 100%;
+    preferred-height: content_box.preferred-height;
+    min-height: content_box.min-height;
+    background: transparent;
+
+    private property <float> enter: Theme.animations_enabled ? 0.0 : 1.0;
+    animate enter {
+        duration: 240ms;
+        easing: cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    }
+
+    Timer {
+        interval: 10ms;
+        running: Theme.animations_enabled && root.enter < 0.5;
+        triggered => {
+            root.enter = 1.0;
+        }
+    }
+
+    stage := Rectangle {
+        x: (1.0 - root.enter) * root.slide_dir * root.slide_x;
+        y: (1.0 - root.enter) * root.slide_y;
+        width: parent.width;
+        height: content_box.preferred-height;
+        background: transparent;
+        opacity: Theme.animations_enabled ? (0.12 + 0.88 * root.enter) : 1.0;
+
+        content_box := VerticalLayout {
+            width: parent.width;
+            padding-left: root.pad_x;
+            padding-right: root.pad_x;
+            padding-top: root.pad_top;
+            padding-bottom: root.pad_bottom;
+            spacing: root.item_spacing;
+            @children
+        }
+    }
+}
+
+export component SakuSegmentedBar inherits Rectangle {
+    in property <string> label_0: "";
+    in property <string> label_1: "";
+    in property <string> label_2: "";
+    in property <int> selected_index: 0;
+    callback selected(int);
+
+    height: 42px;
+    border-radius: 21px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    private property <length> track_w: max(0px, root.width - 8px);
+    private property <length> pill_w: root.track_w / 3;
+
+    // Smoothly gliding active indicator pill
+    Rectangle {
+        x: 4px + min(2, max(0, root.selected_index)) * root.pill_w;
+        y: 4px;
+        width: root.pill_w;
+        height: 34px;
+        border-radius: 17px;
+        background: Theme.primary_btn;
+        drop-shadow-color: Theme.primary_btn_shadow;
+        drop-shadow-blur: 0px;
+        drop-shadow-offset-y: 2px;
+
+        animate x {
+            duration: Theme.animations_enabled ? 240ms : 1ms;
+            easing: cubic-bezier(0.22, 1.0, 0.36, 1.0);
+        }
+    }
+
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 0px;
+
+        for seg_label[idx] in [root.label_0, root.label_1, root.label_2]: Rectangle {
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            border-radius: 17px;
+            background: seg_t.pressed && root.selected_index != idx ? Theme.surface_warm : transparent;
+            animate background { duration: Theme.animations_enabled ? 120ms : 1ms; }
+
+            Text {
+                width: parent.width - 8px;
+                x: 4px;
+                height: parent.height;
+                text: seg_label;
+                color: root.selected_index == idx ? Theme.primary_btn_text : Theme.text_muted;
+                font-size: 11px;
+                font-weight: root.selected_index == idx ? 800 : 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            seg_t := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.selected(idx); }
+            }
+        }
+    }
+}

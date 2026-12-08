@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <g stroke="#B9653F" stroke-width="2.6" stroke-linejoin="round">
+    <ellipse cx="64" cy="25" rx="10" ry="17" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(30 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(60 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(90 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(120 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(150 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(180 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(210 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(240 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(270 64 64)" fill="#FFC950"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(300 64 64)" fill="#FFD765"/>
+    <ellipse cx="64" cy="25" rx="10" ry="17" transform="rotate(330 64 64)" fill="#FFC950"/>
+  </g>
+
+  <path d="M63 96c-1 10-3 16-9 22" stroke="#71824B" stroke-width="5" stroke-linecap="round"/>
+  <path d="M55 108c-11-12-20-9-21-1 9 8 16 8 21 1Z" fill="#A7B876" stroke="#71824B" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M57 113c5-13 15-14 19-8-4 10-10 13-19 8Z" fill="#8EA568" stroke="#71824B" stroke-width="2.5" stroke-linejoin="round"/>
+
+  <circle cx="64" cy="64" r="30" fill="#E7A34D" stroke="#A85F3D" stroke-width="3"/>
+  <circle cx="64" cy="62" r="25" fill="#FFD879" stroke="#FFF0B8" stroke-width="2.5"/>
+  <path d="M52 63c1.5-2 4.5-2 6 0" stroke="#5F4636" stroke-width="3" stroke-linecap="round"/>
+  <path d="M70 63c1.5-2 4.5-2 6 0" stroke="#5F4636" stroke-width="3" stroke-linecap="round"/>
+  <path d="M58 73c3.5 4 8.5 4 12 0" stroke="#A85F3D" stroke-width="2.7" stroke-linecap="round"/>
+  <ellipse cx="49" cy="70" rx="4" ry="2.5" fill="#E99578" fill-opacity=".8"/>
+  <ellipse cx="79" cy="70" rx="4" ry="2.5" fill="#E99578" fill-opacity=".8"/>
+</svg>
