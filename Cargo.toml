@@ -1,6 +1,6 @@
 [package]
 name = "saku"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 description = "A small, offline-first savings tracker for Android, written in Rust and Slint."
 license = "MIT"

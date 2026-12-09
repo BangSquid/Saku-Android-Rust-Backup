@@ -1,10 +1,10 @@
-# Saku — teman nabung (v0.7.0)
+# Saku — teman nabung (v0.7.1)
 
 Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
 
 ## Unduh APK Android
 
-- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.0-android.apk`, Android 8.0+ / `arm64-v8a`).
+- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.1-android.apk`, Android 8.0+ / `arm64-v8a`).
 
 ## Pembaruan Utama v0.7.0
 
@@ -74,8 +74,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.1-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.7.0-android.apk
+adb install -r dist\Saku-v0.7.1-android.apk
 ```

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.saku.simpel"
-    android:versionCode="9"
-    android:versionName="0.7.0">
+    android:versionCode="10"
+    android:versionName="0.7.1">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -58,6 +58,26 @@
         <package android:name="com.bibit.bibitid" />
         <package android:name="com.bareksa.app" />
         <package android:name="ajaib.co.id" />
+        <package android:name="com.stockbit.android" />
+        <package android:name="com.pluang.android" />
+        <package android:name="com.pintu.crypto" />
+        <!-- Additional Indonesian banks & wallets -->
+        <package android:name="id.co.bankfama.android" />
+        <package android:name="id.co.banksaqu" />
+        <package android:name="com.bca.sakuku" />
+        <package android:name="com.bankmandiri.mandirionline" />
+        <package android:name="com.maybank.m2u.id" />
+        <package android:name="com.dbs.id.dbsdigibank" />
+        <package android:name="com.uob.id.digitalbank" />
+        <package android:name="id.nobubank.nobunop" />
+        <package android:name="com.mncbank.motionbanking" />
+        <package android:name="com.finaccel.android" />
+        <package android:name="io.silvrr.installment" />
+        <!-- Fallback dynamic launcher visibility for cloned/rebranded bank & e-wallet apps -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

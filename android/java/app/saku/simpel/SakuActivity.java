@@ -44,6 +44,14 @@ public class SakuActivity extends NativeActivity {
     private String mPendingExportName = "saku-backup.json";
     private static WeakReference<SakuActivity> sInstance = new WeakReference<>(null);
 
+    static {
+        // Ensure Java ClassLoader binds all nativeOn* JNI methods on libsaku.so.
+        try {
+            System.loadLibrary("saku");
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static native void nativeOnKeyboardHidden();
     private static native void nativeOnImportJson(String jsonContent);
     private static native void nativeOnDocumentStatus(boolean success, String message);
@@ -80,6 +88,10 @@ public class SakuActivity extends NativeActivity {
         if (act != null && !act.isFinishing()) {
             act.runOnUiThread(act::refreshAutoDetectState);
         }
+    }
+
+    public String getAutoDetectSnapshotJson() {
+        return SakuBankDetector.buildSnapshotJson(getApplicationContext());
     }
 
     public void refreshAutoDetectState() {

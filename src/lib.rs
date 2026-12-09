@@ -44,6 +44,7 @@ struct PlatformOps {
     share_text: Option<Box<dyn Fn(&str, &str)>>,
     copy_clipboard: Option<Box<dyn Fn(&str)>>,
     request_clipboard: Option<Box<dyn Fn()>>,
+    fetch_autodetect_json: Option<Rc<dyn Fn() -> Option<String>>>,
     refresh_autodetect: Option<Rc<dyn Fn()>>,
     open_notif_settings: Option<Box<dyn Fn()>>,
     open_app_info: Option<Box<dyn Fn()>>,
@@ -1113,6 +1114,41 @@ fn apply_autodetect_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_detected_txs(ModelRc::new(VecModel::from(tx_items)));
 }
 
+fn ingest_autodetect_snapshot_json(
+    ui: &MainWindow,
+    runtime: &Rc<RefCell<AppRuntime>>,
+    snapshot_json: &str,
+) {
+    let Ok(dto) = serde_json::from_str::<AutoDetectSnapshotDto>(snapshot_json) else {
+        return;
+    };
+    let parsed: Vec<ParsedBankTx> = dto
+        .pending_raw
+        .iter()
+        .filter_map(parse_bank_notification)
+        .collect();
+    {
+        let mut state = runtime.borrow_mut();
+        state.autodetect_permission = dto.permission_granted;
+        state.autodetect_master = dto.master_enabled;
+        state.installed_bank_apps = dto.installed_apps;
+        state.detected_txs = parsed;
+    }
+    apply_autodetect_ui(ui, &runtime.borrow());
+}
+
+fn sync_autodetect_from_platform(
+    ui: &MainWindow,
+    runtime: &Rc<RefCell<AppRuntime>>,
+    fetcher: &Option<Rc<dyn Fn() -> Option<String>>>,
+) {
+    if let Some(get_json) = fetcher
+        && let Some(json) = get_json()
+    {
+        ingest_autodetect_snapshot_json(ui, runtime, &json);
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn storage_path() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -1348,7 +1384,11 @@ fn run_app(
     ui.set_is_locked(initial_locked);
     ui.set_pin_lock_error(initial_lockout_err.into());
 
-    if let Some(ref refresh_ad) = platform.refresh_autodetect {
+    if let Some(ref fetcher) = platform.fetch_autodetect_json {
+        if let Some(json) = fetcher() {
+            ingest_autodetect_snapshot_json(&ui, &runtime, &json);
+        }
+    } else if let Some(ref refresh_ad) = platform.refresh_autodetect {
         refresh_ad();
     }
 
@@ -3283,11 +3323,15 @@ fn run_app(
 
     // Auto-Deteksi Transaksi Bank & E-Wallet
     {
+        let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         let refresh_ad = platform.refresh_autodetect.clone();
         ui.on_open_autodetect_dialog(move || {
             let Some(ui) = weak.upgrade() else { return };
-            if let Some(ref refresher) = refresh_ad {
+            if fetch_ad.is_some() {
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
+            } else if let Some(ref refresher) = refresh_ad {
                 refresher();
             }
             ui.set_show_autodetect_dialog(true);
@@ -3325,12 +3369,14 @@ fn run_app(
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         let set_master = platform.set_autodetect_master;
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         ui.on_autodetect_toggle_master(move || {
             let Some(ui) = weak.upgrade() else { return };
             let next = !rt.borrow().autodetect_master;
             rt.borrow_mut().autodetect_master = next;
             if let Some(ref handler) = set_master {
                 handler(next);
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
             } else {
                 apply_autodetect_ui(&ui, &rt.borrow());
             }
@@ -3351,6 +3397,7 @@ fn run_app(
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         let toggle_app = platform.toggle_bank_app;
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         ui.on_autodetect_toggle_app(move |pkg| {
             let Some(ui) = weak.upgrade() else { return };
             let pkg_str = pkg.to_string();
@@ -3366,6 +3413,7 @@ fn run_app(
             }
             if let Some(ref handler) = toggle_app {
                 handler(&pkg_str);
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
             } else {
                 apply_autodetect_ui(&ui, &rt.borrow());
             }
@@ -3376,6 +3424,7 @@ fn run_app(
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         let set_all = platform.set_all_bank_apps;
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         ui.on_autodetect_set_all_apps(move |enabled| {
             let Some(ui) = weak.upgrade() else { return };
             for app in &mut rt.borrow_mut().installed_bank_apps {
@@ -3383,6 +3432,7 @@ fn run_app(
             }
             if let Some(ref handler) = set_all {
                 handler(enabled);
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
             } else {
                 apply_autodetect_ui(&ui, &rt.borrow());
             }
@@ -3392,10 +3442,13 @@ fn run_app(
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         let refresh_ad = platform.refresh_autodetect.clone();
         ui.on_autodetect_refresh(move || {
             let Some(ui) = weak.upgrade() else { return };
-            if let Some(ref refresher) = refresh_ad {
+            if fetch_ad.is_some() {
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
+            } else if let Some(ref refresher) = refresh_ad {
                 refresher();
             } else {
                 apply_autodetect_ui(&ui, &rt.borrow());
@@ -3408,10 +3461,12 @@ fn run_app(
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         let simulate_tx = platform.simulate_detected_tx;
+        let fetch_ad = platform.fetch_autodetect_json.clone();
         ui.on_autodetect_simulate(move || {
             let Some(ui) = weak.upgrade() else { return };
             if let Some(ref sim) = simulate_tx {
                 sim();
+                sync_autodetect_from_platform(&ui, &rt, &fetch_ad);
             } else {
                 let mut state = rt.borrow_mut();
                 let (app_name, wallet) = state
@@ -3447,22 +3502,7 @@ fn run_app(
         let weak = ui.as_weak();
         ui.on_android_autodetect_state(move |snapshot_json| {
             let Some(ui) = weak.upgrade() else { return };
-            let Ok(dto) = serde_json::from_str::<AutoDetectSnapshotDto>(&snapshot_json) else {
-                return;
-            };
-            let parsed: Vec<ParsedBankTx> = dto
-                .pending_raw
-                .iter()
-                .filter_map(parse_bank_notification)
-                .collect();
-            {
-                let mut state = rt.borrow_mut();
-                state.autodetect_permission = dto.permission_granted;
-                state.autodetect_master = dto.master_enabled;
-                state.installed_bank_apps = dto.installed_apps;
-                state.detected_txs = parsed;
-            }
-            apply_autodetect_ui(&ui, &rt.borrow());
+            ingest_autodetect_snapshot_json(&ui, &rt, &snapshot_json);
         });
     }
 
@@ -3704,6 +3744,42 @@ fn call_android_activity_str1(
 }
 
 #[cfg(target_os = "android")]
+fn call_android_activity_ret_string(
+    app: &slint::android::AndroidApp,
+    method_name: &jni::strings::JNIStr,
+) -> Option<String> {
+    use jni::objects::{JObject, JString};
+    use jni::{JavaVM, jni_sig};
+
+    let jvm = JavaVM::singleton().ok()?;
+    let res = jvm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let activity_ptr = app.activity_as_ptr().cast();
+        // SAFETY: `activity_as_ptr()` is AndroidApp's global jobject for SakuActivity.
+        let activity = unsafe { env.as_cast_raw::<jni::refs::Global<JObject>>(&activity_ptr)? };
+        let val = env.call_method(
+            activity.as_ref(),
+            method_name,
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+            return Ok(String::new());
+        }
+        let obj = val?.l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let jstr: JString<'_> = env.cast_local::<JString>(obj)?;
+        jstr.try_to_string(env)
+    });
+    match res {
+        Ok(s) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "android")]
 fn call_android_activity_str2(
     app: &slint::android::AndroidApp,
     method_name: &jni::strings::JNIStr,
@@ -3919,6 +3995,7 @@ fn android_main(app: slint::android::AndroidApp) {
     let app_share = app.clone();
     let app_copy = app.clone();
     let app_paste = app.clone();
+    let app_ad_fetch = app.clone();
     let app_ad_refresh = app.clone();
     let app_ad_perm = app.clone();
     let app_ad_info = app.clone();
@@ -3948,6 +4025,9 @@ fn android_main(app: slint::android::AndroidApp) {
         })),
         request_clipboard: Some(Box::new(move || {
             call_android_activity_void(&app_paste, jni::jni_str!("requestClipboardPaste"))
+        })),
+        fetch_autodetect_json: Some(Rc::new(move || {
+            call_android_activity_ret_string(&app_ad_fetch, jni::jni_str!("getAutoDetectSnapshotJson"))
         })),
         refresh_autodetect: Some(Rc::new(move || {
             call_android_activity_void(&app_ad_refresh, jni::jni_str!("refreshAutoDetectState"))
