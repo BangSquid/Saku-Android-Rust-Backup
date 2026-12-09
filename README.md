@@ -1,12 +1,19 @@
-# Saku — teman nabung (v0.6.0)
+# Saku — teman nabung (v0.7.0)
 
 Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
 
 ## Unduh APK Android
 
-- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.6.0-android.apk`, Android 8.0+ / `arm64-v8a`).
+- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.0-android.apk`, Android 8.0+ / `arm64-v8a`).
 
-## Pembaruan Utama v0.6.0
+## Pembaruan Utama v0.7.0
+
+- **Auto-Deteksi Transaksi Bank & E-Wallet (Beta · 100% Offline)**:
+  - Memindai aplikasi bank, bank digital, e-wallet, dan investasi Indonesia yang **benar-benar terpasang di perangkat Android** (mendukung Android 11–15 `<queries>`), lalu menyajikannya sebagai daftar ceklis interaktif (*Pilih Semua* / *Hapus Semua*).
+  - Mendengar notifikasi pop-up transaksi melalui `NotificationListenerService` native tanpa izin internet, membuang notifikasi OTP/PIN/password/promo secara ketat, menyamarkan nomor rekening 10+ digit, dan menampilkan konfirmasi di Beranda (1-klik *+ Setor Cepat*, *Sesuaikan*, atau *Abaikan*).
+  - Dilengkapi panduan pemecahan masalah Android 13–15 (*Setelan Terbatas*) dan tombol *Tes Simulasi Notifikasi*.
+
+## Fitur Sebelumnya (v0.6.0)
 
 - **Keyboard Virtual Bebas Stutter & Instan Muncul Kembali**:
   - Menggunakan `SOFT_INPUT_ADJUST_NOTHING` dengan sinkronisasi *WindowInsets* + pembersih fokus native JNI (`nativeOnKeyboardHidden`) sehingga layar tidak terbelah saat mengetik dan keyboard langsung terbuka saat mengetuk kolom lagi setelah ditutup.
@@ -67,8 +74,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.6.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.6.0-android.apk
+adb install -r dist\Saku-v0.7.0-android.apk
 ```

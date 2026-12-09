@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -22,6 +23,7 @@ import android.view.inputmethod.InputMethodManager;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -40,14 +42,17 @@ public class SakuActivity extends NativeActivity {
 
     private byte[] mPendingExportBytes;
     private String mPendingExportName = "saku-backup.json";
+    private static WeakReference<SakuActivity> sInstance = new WeakReference<>(null);
 
     private static native void nativeOnKeyboardHidden();
     private static native void nativeOnImportJson(String jsonContent);
     private static native void nativeOnDocumentStatus(boolean success, String message);
     private static native void nativeOnClipboardText(String text);
+    private static native void nativeOnAutoDetectState(String snapshotJson);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        sInstance = new WeakReference<>(this);
         // Set FLAG_SECURE and prevent Android surface resize tearing during IME open/close.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -61,6 +66,81 @@ public class SakuActivity extends NativeActivity {
         }
         super.onCreate(savedInstanceState);
         attachImeVisibilityWatcher();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        sInstance = new WeakReference<>(this);
+        refreshAutoDetectState();
+    }
+
+    public static void notifyAutoDetectChangedFromBackground() {
+        SakuActivity act = sInstance.get();
+        if (act != null && !act.isFinishing()) {
+            act.runOnUiThread(act::refreshAutoDetectState);
+        }
+    }
+
+    public void refreshAutoDetectState() {
+        String snapshot = SakuBankDetector.buildSnapshotJson(getApplicationContext());
+        try {
+            nativeOnAutoDetectState(snapshot);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    public void openNotificationAccessSettings() {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                } catch (Exception ignored) {
+                    safeDocumentStatus(false, "Tidak bisa membuka Pengaturan Notifikasi.");
+                }
+            }
+        });
+    }
+
+    public void openAppDetailsSettings() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", getPackageName(), null));
+                startActivity(intent);
+            } catch (Exception ignored) {
+                safeDocumentStatus(false, "Tidak bisa membuka Info Aplikasi.");
+            }
+        });
+    }
+
+    public void setAutoDetectMaster(String flag) {
+        boolean enabled = "1".equals(flag) || "true".equalsIgnoreCase(flag);
+        SakuBankDetector.setMasterEnabled(getApplicationContext(), enabled);
+        refreshAutoDetectState();
+    }
+
+    public void toggleBankApp(String pkg) {
+        SakuBankDetector.togglePackage(getApplicationContext(), pkg);
+        refreshAutoDetectState();
+    }
+
+    public void setAllBankApps(String mode) {
+        boolean all = "all".equalsIgnoreCase(mode) || "1".equals(mode) || "true".equalsIgnoreCase(mode);
+        SakuBankDetector.setAllInstalledPackages(getApplicationContext(), all);
+        refreshAutoDetectState();
+    }
+
+    public void dismissDetectedTx(String txId) {
+        SakuBankDetector.dismissPendingById(getApplicationContext(), txId);
+        refreshAutoDetectState();
+    }
+
+    public void simulateDetectedTx() {
+        SakuBankDetector.simulateSampleNotification(getApplicationContext());
+        refreshAutoDetectState();
     }
 
     private void attachImeVisibilityWatcher() {
@@ -147,6 +227,9 @@ public class SakuActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (sInstance.get() == this) {
+            sInstance.clear();
+        }
         View decor = getWindow() != null ? getWindow().getDecorView() : null;
         if (decor != null && mImeLayoutListener != null) {
             decor.getViewTreeObserver().removeOnGlobalLayoutListener(mImeLayoutListener);

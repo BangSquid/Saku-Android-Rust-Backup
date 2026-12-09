@@ -90,6 +90,26 @@ export struct BackupItem {
     label: string,
 }
 
+export struct BankAppItem {
+    pkg: string,
+    name: string,
+    kind_label: string,
+    is_wallet: bool,
+    checked: bool,
+}
+
+export struct DetectedTxItem {
+    id: string,
+    app_name: string,
+    wallet_label: string,
+    wallet_index: int,
+    amount_raw: string,
+    amount_text: string,
+    summary: string,
+    time_label: string,
+    is_incoming: bool,
+}
+
 export global Theme {
     callback request_soft_keyboard();
     callback dismiss_soft_keyboard();

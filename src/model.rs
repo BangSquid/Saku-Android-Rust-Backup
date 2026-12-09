@@ -199,6 +199,59 @@ pub enum ImportOutcome {
     NeedsBackupPin,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RawNotificationEvent {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub pkg: String,
+    #[serde(default)]
+    pub app_name: String,
+    #[serde(default)]
+    pub wallet_index: i32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub ts_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InstalledBankAppDto {
+    #[serde(default)]
+    pub pkg: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub wallet_index: i32,
+    #[serde(default)]
+    pub checked: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AutoDetectSnapshotDto {
+    #[serde(default)]
+    pub permission_granted: bool,
+    #[serde(default = "default_true")]
+    pub master_enabled: bool,
+    #[serde(default)]
+    pub installed_apps: Vec<InstalledBankAppDto>,
+    #[serde(default)]
+    pub pending_raw: Vec<RawNotificationEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedBankTx {
+    pub id: String,
+    pub app_name: String,
+    pub wallet: WalletKind,
+    pub amount: u64,
+    pub is_incoming: bool,
+    pub summary: String,
+    pub ts_secs: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavingsData {
     pub goals: Vec<Goal>,
@@ -2562,6 +2615,207 @@ pub fn reset_all_data(data: &mut SavingsData) {
     data.challenge = SavingsChallenge::default();
 }
 
+fn contains_secret_or_promo_noise(lower: &str) -> bool {
+    const BLOCKED: &[&str] = &[
+        "otp",
+        "kode rahasia",
+        "kode verifikasi",
+        "verification code",
+        "jangan berikan",
+        "jangan bagikan",
+        "kata sandi",
+        "password",
+        "passcode",
+        "kode pin",
+        "pin anda",
+        "kode keamanan",
+        "cashback s.d",
+        "diskon s.d",
+        "flash sale",
+        "voucher",
+    ];
+    BLOCKED.iter().any(|k| lower.contains(k))
+}
+
+fn parse_idr_token(token: &str) -> Option<u64> {
+    let trimmed = token
+        .trim_end_matches('-')
+        .trim_end_matches(['.', ',']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let without_cents = if bytes.len() >= 4
+        && (bytes[bytes.len() - 3] == b',' || bytes[bytes.len() - 3] == b'.')
+        && bytes[bytes.len() - 2].is_ascii_digit()
+        && bytes[bytes.len() - 1].is_ascii_digit()
+        && bytes[bytes.len() - 4].is_ascii_digit()
+    {
+        &trimmed[..bytes.len() - 3]
+    } else {
+        trimmed
+    };
+
+    let digits: String = without_cents
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() || digits.len() > 15 {
+        return None;
+    }
+    let val = digits.parse::<u64>().ok()?;
+    if (500..=MAX_RUPIAH).contains(&val) {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+fn extract_idr_amount(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let matched_len = if i + 3 <= bytes.len()
+            && bytes[i..i + 3].eq_ignore_ascii_case(b"idr")
+        {
+            3
+        } else if i + 2 <= bytes.len() && bytes[i..i + 2].eq_ignore_ascii_case(b"rp") {
+            2
+        } else {
+            0
+        };
+
+        if matched_len > 0 && (i == 0 || !bytes[i - 1].is_ascii_alphabetic()) {
+            let mut j = i + matched_len;
+            if j < bytes.len() && bytes[j] == b'.' {
+                j += 1;
+            }
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'+' || bytes[j] == b'-') {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_digit()
+                    || bytes[j] == b'.'
+                    || bytes[j] == b','
+                    || bytes[j] == b'-')
+            {
+                if bytes[j] == b'-' && (j == start || bytes[j - 1] != b',') {
+                    break;
+                }
+                j += 1;
+            }
+            if j > start
+                && let Some(token) = text.get(start..j)
+                && let Some(val) = parse_idr_token(token)
+            {
+                return Some(val);
+            }
+            i += matched_len;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn redact_long_digits(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+        } else {
+            if !run.is_empty() {
+                if run.len() >= 10 {
+                    out.push_str("••••");
+                } else {
+                    out.push_str(&run);
+                }
+                run.clear();
+            }
+            out.push(ch);
+        }
+    }
+    if !run.is_empty() {
+        if run.len() >= 10 {
+            out.push_str("••••");
+        } else {
+            out.push_str(&run);
+        }
+    }
+    out
+}
+
+/// Parses an Android bank or e-wallet notification event into a confirmation candidate.
+pub fn parse_bank_notification(ev: &RawNotificationEvent) -> Option<ParsedBankTx> {
+    let title = ev.title.trim();
+    let body = ev.body.trim();
+    let combined = match (title.is_empty(), body.is_empty()) {
+        (true, true) => return None,
+        (true, false) => body.to_owned(),
+        (false, true) => title.to_owned(),
+        (false, false) => format!("{title} — {body}"),
+    };
+    let lower = combined.to_lowercase();
+    if contains_secret_or_promo_noise(&lower) {
+        return None;
+    }
+
+    let amount = extract_idr_amount(&combined)?;
+    let incoming_cue = [
+        "masuk",
+        "diterima",
+        "menerima",
+        "terima saldo",
+        "terima uang",
+        "top up berhasil",
+        "top-up berhasil",
+        "isi saldo",
+        "kiriman",
+        "kredit",
+        "cr ",
+        "pencairan",
+        "bunga",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    let outgoing_cue = [
+        "pembayaran",
+        "bayar ",
+        "qris",
+        "berhasil dikirim",
+        "transfer keluar",
+        "tarik tunai",
+        "debit",
+        "tagihan",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    let is_incoming = incoming_cue && !outgoing_cue;
+
+    let collapsed: String = redact_long_digits(&combined)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let summary: String = collapsed.chars().take(88).collect();
+    let app_name = if ev.app_name.trim().is_empty() {
+        "Bank / E-Wallet".to_owned()
+    } else {
+        ev.app_name.trim().to_owned()
+    };
+
+    Some(ParsedBankTx {
+        id: ev.id.clone(),
+        app_name,
+        wallet: WalletKind::from_index(ev.wallet_index),
+        amount,
+        is_incoming,
+        summary,
+        ts_secs: ev.ts_secs,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2901,5 +3155,90 @@ mod tests {
         assert!(sim_90.contains("Simulasi:") && sim_90.contains("90 hari"));
         let sim_done = simulate_goal_plan(500_000, 500_000, 1, 10_000);
         assert!(sim_done.contains("100%"));
+    }
+
+    #[test]
+    fn bank_notification_parser_extracts_indonesian_formats_and_blocks_otp() {
+        let bca = RawNotificationEvent {
+            id: "1".into(),
+            pkg: "com.bca.mybca.omni.android".into(),
+            app_name: "myBCA".into(),
+            wallet_index: 1,
+            title: "Transaksi Masuk".into(),
+            body: "Transfer Rp 1.250.000,00 dari rek 123456789012 berhasil diterima.".into(),
+            ts_secs: 1_750_000_000,
+        };
+        let parsed_bca = parse_bank_notification(&bca).unwrap();
+        assert_eq!(parsed_bca.amount, 1_250_000);
+        assert!(parsed_bca.is_incoming);
+        assert_eq!(parsed_bca.wallet, WalletKind::Bank);
+        assert!(!parsed_bca.summary.contains("123456789012"));
+        assert!(parsed_bca.summary.contains("••••"));
+
+        let jago = RawNotificationEvent {
+            id: "2".into(),
+            app_name: "Bank Jago".into(),
+            wallet_index: 1,
+            title: "Uang Masuk".into(),
+            body: "Rp50.000 diterima di Kantong Nabung".into(),
+            ..Default::default()
+        };
+        let parsed_jago = parse_bank_notification(&jago).unwrap();
+        assert_eq!(parsed_jago.amount, 50_000);
+        assert!(parsed_jago.is_incoming);
+
+        let gopay = RawNotificationEvent {
+            id: "3".into(),
+            app_name: "GoPay".into(),
+            wallet_index: 2,
+            title: "Pembayaran QRIS".into(),
+            body: "Pembayaran Rp 25.500 di Kopi Kenangan berhasil".into(),
+            ..Default::default()
+        };
+        let parsed_gopay = parse_bank_notification(&gopay).unwrap();
+        assert_eq!(parsed_gopay.amount, 25_500);
+        assert!(!parsed_gopay.is_incoming);
+        assert_eq!(parsed_gopay.wallet, WalletKind::EWallet);
+
+        let shopee = RawNotificationEvent {
+            id: "4".into(),
+            app_name: "ShopeePay".into(),
+            wallet_index: 2,
+            title: "Isi Saldo".into(),
+            body: "Top up berhasil Rp150.000,- ke ShopeePay".into(),
+            ..Default::default()
+        };
+        assert_eq!(parse_bank_notification(&shopee).unwrap().amount, 150_000);
+
+        let dana = RawNotificationEvent {
+            id: "5".into(),
+            app_name: "DANA".into(),
+            wallet_index: 2,
+            title: "Saldo Masuk".into(),
+            body: "IDR 75,000.00 diterima dari teman".into(),
+            ..Default::default()
+        };
+        assert_eq!(parse_bank_notification(&dana).unwrap().amount, 75_000);
+
+        // OTP & promo notifications must ALWAYS be ignored even if containing Rupiah!
+        let otp = RawNotificationEvent {
+            id: "6".into(),
+            app_name: "myBCA".into(),
+            wallet_index: 1,
+            title: "Kode Keamanan".into(),
+            body: "Transaksi Rp 500.000. Kode OTP 839201 jangan berikan ke siapa pun.".into(),
+            ..Default::default()
+        };
+        assert_eq!(parse_bank_notification(&otp), None);
+
+        let promo = RawNotificationEvent {
+            id: "7".into(),
+            app_name: "GoPay".into(),
+            wallet_index: 2,
+            title: "Promo Spesial".into(),
+            body: "Dapatkan cashback s.d Rp 50.000 hari ini!".into(),
+            ..Default::default()
+        };
+        assert_eq!(parse_bank_notification(&promo), None);
     }
 }

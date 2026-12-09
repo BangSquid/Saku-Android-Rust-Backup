@@ -10,6 +10,8 @@ import {
     RecurringPlanItem,
     WalletStatItem,
     BackupItem,
+    BankAppItem,
+    DetectedTxItem,
 } from "theme.slint";
 import {
     GoalCategoryIcon,
@@ -38,6 +40,7 @@ import {
     PinLockOverlay,
     ConfirmDialog,
     ImportExportDialog,
+    AutoDetectDialog,
 } from "dialogs.slint";
 
 export {
@@ -51,6 +54,8 @@ export {
     RecurringPlanItem,
     WalletStatItem,
     BackupItem,
+    BankAppItem,
+    DetectedTxItem,
 }
 
 export component MainWindow inherits Window {
@@ -170,6 +175,15 @@ export component MainWindow inherits Window {
     in-out property <bool> show_pin_setup_dialog: false;
     in-out property <bool> show_confirm_dialog: false;
     in-out property <bool> show_import_export_dialog: false;
+    in-out property <bool> show_autodetect_dialog: false;
+
+    in property <bool> autodetect_permission_granted: false;
+    in property <bool> autodetect_master_enabled: true;
+    in property <[BankAppItem]> installed_bank_apps: [];
+    in property <int> checked_bank_apps_count: 0;
+    in property <[DetectedTxItem]> detected_txs: [];
+    in property <bool> has_detected_txs: false;
+    in property <int> detected_tx_count: 0;
 
     in-out property <string> import_text: "";
     in-out property <string> import_pin: "";
@@ -319,6 +333,18 @@ export component MainWindow inherits Window {
     callback pick_import_file();
     callback paste_import_clipboard();
     callback submit_import_payload();
+    callback open_autodetect_dialog();
+    callback autodetect_open_permission();
+    callback autodetect_open_app_info();
+    callback autodetect_toggle_master();
+    callback autodetect_toggle_app(string);
+    callback autodetect_set_all_apps(bool);
+    callback autodetect_refresh();
+    callback autodetect_simulate();
+    callback confirm_detected_deposit(string);
+    callback review_detected_tx(string, bool);
+    callback dismiss_detected_tx(string);
+    callback android_autodetect_state(string);
 
     animate startup_progress {
         duration: 480ms;
@@ -337,7 +363,8 @@ export component MainWindow inherits Window {
         || root.show_plan_dialog
         || root.show_pin_setup_dialog
         || root.show_confirm_dialog
-        || root.show_import_export_dialog;
+        || root.show_import_export_dialog
+        || root.show_autodetect_dialog;
     private property <bool> hero_idle_active: root.active_tab == 0
         && !root.any_modal_open
         && !root.is_locked
@@ -413,6 +440,11 @@ export component MainWindow inherits Window {
                 return reject;
             }
             if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.show_autodetect_dialog) {
+                    root.show_autodetect_dialog = false;
+                    root.dismiss_keyboard();
+                    return accept;
+                }
                 if (root.show_import_export_dialog) {
                     root.show_import_export_dialog = false;
                     root.dismiss_keyboard();
@@ -507,9 +539,9 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     y: root.safe-area-insets.top;
                     height: 66px;
-                    padding-left: 18px;
-                    padding-right: 18px;
-                    spacing: 10px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 7px;
 
                     Rectangle {
                         width: 40px;
@@ -566,18 +598,52 @@ export component MainWindow inherits Window {
 
                     Rectangle { horizontal-stretch: 1; }
 
+                    // Auto-Deteksi Transaksi Bank Bell button
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 19px;
+                        background: bell_hdr_t.pressed ? Theme.surface_warm : Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image {
+                            x: 10px;
+                            y: 10px;
+                            width: 18px;
+                            height: 18px;
+                            source: @image-url("assets/ui-bell.svg");
+                            colorize: root.detected_tx_count > 0 ? Theme.accent : Theme.text_body;
+                            image-fit: contain;
+                        }
+                        if (root.detected_tx_count > 0 || (root.autodetect_permission_granted && root.autodetect_master_enabled)): Rectangle {
+                            x: 26px;
+                            y: 6px;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: root.detected_tx_count > 0 ? Theme.expense_text : Theme.income_text;
+                            border-width: 1px;
+                            border-color: Theme.surface;
+                        }
+                        bell_hdr_t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open_autodetect_dialog(); }
+                        }
+                    }
+
                     // Quick lock button when PIN is enabled
                     if (root.has_pin): Rectangle {
-                        width: 42px;
-                        height: 42px;
+                        width: 38px;
+                        height: 38px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 21px;
+                        border-radius: 19px;
                         background: lock_hdr_t.pressed ? Theme.surface_warm : Theme.surface;
                         border-width: 1px;
                         border-color: Theme.border;
                         Image {
-                            x: 12px;
-                            y: 12px;
+                            x: 10px;
+                            y: 10px;
                             width: 18px;
                             height: 18px;
                             source: @image-url("assets/ui-lock.svg");
@@ -592,16 +658,16 @@ export component MainWindow inherits Window {
 
                     // Privacy toggle
                     Rectangle {
-                        width: 42px;
-                        height: 42px;
+                        width: 38px;
+                        height: 38px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 21px;
+                        border-radius: 19px;
                         background: priv_touch.pressed ? Theme.surface_warm : Theme.surface;
                         border-width: 1px;
                         border-color: Theme.border;
                         Image {
-                            x: 12px;
-                            y: 12px;
+                            x: 10px;
+                            y: 10px;
                             width: 18px;
                             height: 18px;
                             source: root.hide_balances ? @image-url("assets/ui-eye-off.svg") : @image-url("assets/ui-eye.svg");
@@ -616,16 +682,16 @@ export component MainWindow inherits Window {
 
                     // Dark / light toggle
                     Rectangle {
-                        width: 42px;
-                        height: 42px;
+                        width: 38px;
+                        height: 38px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 21px;
+                        border-radius: 19px;
                         background: dm_touch.pressed ? Theme.surface_warm : Theme.surface;
                         border-width: 1px;
                         border-color: Theme.border;
                         Image {
-                            x: 12px;
-                            y: 12px;
+                            x: 10px;
+                            y: 10px;
                             width: 18px;
                             height: 18px;
                             source: Theme.dark_mode ? @image-url("assets/ui-sun.svg") : @image-url("assets/ui-moon.svg");
@@ -931,6 +997,142 @@ export component MainWindow inherits Window {
                                 shadow_color: Theme.transfer_text;
                                 text_color: Theme.transfer_text;
                                 clicked => { root.open_transfer_dialog(); }
+                            }
+                        }
+
+                        // DETECTED BANK TRANSACTIONS CONFIRMATION CARD
+                        if (root.has_detected_txs): SakuCard {
+                            bg: Theme.surface;
+                            card_border: Theme.accent;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 9px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Image { width: 16px; height: 16px; y: (parent.height - self.height) / 2; source: @image-url("assets/ui-bell.svg"); colorize: Theme.accent; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "TRANSAKSI BANK TERDETEKSI (" + root.detected_tx_count + ")";
+                                        color: Theme.accent;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.6px;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: ad_hdr_t.pressed ? Theme.accent_soft : Theme.surface_warm;
+                                        HorizontalLayout {
+                                            padding-left: 9px;
+                                            padding-right: 9px;
+                                            Text { text: "Atur"; color: Theme.accent; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                                        }
+                                        ad_hdr_t := TouchArea { mouse-cursor: pointer; clicked => { root.open_autodetect_dialog(); } }
+                                    }
+                                }
+
+                                for tx in root.detected_txs: Rectangle {
+                                    border-radius: 16px;
+                                    background: Theme.surface_soft;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    VerticalLayout {
+                                        padding: 11px;
+                                        spacing: 7px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 30px;
+                                                height: 30px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 10px;
+                                                background: Theme.surface;
+                                                border-width: 1px;
+                                                border-color: Theme.border;
+                                                Image {
+                                                    x: 7px;
+                                                    y: 7px;
+                                                    width: 16px;
+                                                    height: 16px;
+                                                    source: tx.wallet_index == 2 ? @image-url("assets/ui-wallet.svg") : @image-url("assets/ui-bank.svg");
+                                                    colorize: Theme.accent;
+                                                    image-fit: contain;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 1px;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text { text: tx.app_name; color: Theme.text_primary; font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                                                    Text { text: "· " + tx.wallet_label + " · " + tx.time_label; color: Theme.text_muted; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                                }
+                                                Text {
+                                                    text: tx.summary;
+                                                    color: Theme.text_muted;
+                                                    font-size: 10px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                            Text {
+                                                text: tx.amount_text;
+                                                color: tx.is_incoming ? Theme.income_text : Theme.expense_text;
+                                                font-size: 12px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            SakuButton {
+                                                horizontal-stretch: 1;
+                                                height: 32px;
+                                                font_size: 10px;
+                                                label: "+ Setor Cepat";
+                                                enabled: root.has_goals;
+                                                bg: Theme.income_bg;
+                                                bg_pressed: Theme.border;
+                                                shadow_color: Theme.income_text;
+                                                text_color: Theme.income_text;
+                                                clicked => { root.confirm_detected_deposit(tx.id); }
+                                            }
+                                            SakuButton {
+                                                horizontal-stretch: 1;
+                                                height: 32px;
+                                                font_size: 10px;
+                                                label: tx.is_incoming ? "Pilih Target" : "Catat Pakai";
+                                                enabled: root.has_goals;
+                                                bg: Theme.surface;
+                                                bg_pressed: Theme.surface_warm;
+                                                shadow_color: Theme.shadow_card;
+                                                text_color: Theme.text_primary;
+                                                clicked => { root.review_detected_tx(tx.id, tx.is_incoming); }
+                                            }
+                                            Rectangle {
+                                                width: 34px;
+                                                height: 32px;
+                                                border-radius: 16px;
+                                                background: dismiss_det_t.pressed ? Theme.border : Theme.expense_bg;
+                                                border-width: 1px;
+                                                border-color: Theme.expense_text;
+                                                Image {
+                                                    x: 10px;
+                                                    y: 9px;
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    source: @image-url("assets/ui-close.svg");
+                                                    colorize: Theme.expense_text;
+                                                    image-fit: contain;
+                                                }
+                                                dismiss_det_t := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.dismiss_detected_tx(tx.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -2740,6 +2942,62 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        // Auto-Deteksi Transaksi Bank Card (Setelan)
+                        SakuCard {
+                            bg: Theme.surface;
+                            VerticalLayout {
+                                padding: 15px;
+                                spacing: 9px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 38px;
+                                        height: 38px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 13px;
+                                        background: root.autodetect_permission_granted ? Theme.income_bg : Theme.surface_warm;
+                                        Image {
+                                            x: 10px;
+                                            y: 10px;
+                                            width: 18px;
+                                            height: 18px;
+                                            source: @image-url("assets/ui-bell.svg");
+                                            colorize: root.autodetect_permission_granted ? Theme.income_text : Theme.accent;
+                                            image-fit: contain;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "Auto-Deteksi Bank & Wallet · Beta"; color: Theme.text_primary; font-size: 13px; font-weight: 800; }
+                                        Text {
+                                            text: !root.autodetect_permission_granted
+                                                ? "Ketuk untuk aktifkan akses notifikasi & pilih bank"
+                                                : (root.autodetect_master_enabled
+                                                    ? "Aktif · memantau " + root.checked_bank_apps_count + " aplikasi terpasang"
+                                                    : "Dijeda · " + root.installed_bank_apps.length + " aplikasi terdeteksi");
+                                            color: Theme.text_muted;
+                                            font-size: 10px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                SakuButton {
+                                    width: 100%;
+                                    height: 38px;
+                                    font_size: 11px;
+                                    label: "Atur Auto-Deteksi Transaksi";
+                                    has_icon: true;
+                                    icon: @image-url("assets/ui-bank.svg");
+                                    bg: Theme.surface_warm;
+                                    bg_pressed: Theme.border;
+                                    shadow_color: Theme.shadow_card;
+                                    text_color: Theme.text_primary;
+                                    clicked => { root.open_autodetect_dialog(); }
+                                }
+                            }
+                        }
+
                         // Data & Backup Card
                         SakuCard {
                             bg: Theme.surface_tint;
@@ -2877,7 +3135,7 @@ export component MainWindow inherits Window {
                                     horizontal-stretch: 1;
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: "Saku · versi 0.6.0"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
+                                    Text { text: "Saku · versi 0.7.0"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
                                     Text { text: "Brankas terenkripsi ChaCha20-Poly1305 · offline-first · native Android."; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
                                 }
                             }
@@ -3170,6 +3428,7 @@ export component MainWindow inherits Window {
         pick_withdraw => { root.show_quick_sheet = false; root.open_withdraw_dialog(0); }
         pick_goal => { root.show_quick_sheet = false; root.open_create_goal_dialog(); }
         pick_transfer => { root.show_quick_sheet = false; root.open_transfer_dialog(); }
+        pick_autodetect => { root.show_quick_sheet = false; root.open_autodetect_dialog(); }
     }
 
     if (root.show_save_dialog): DepositDialog {
@@ -3303,6 +3562,24 @@ export component MainWindow inherits Window {
         paste_clipboard => { root.paste_import_clipboard(); }
         submit_import => { root.submit_import_payload(); }
         close => { root.show_import_export_dialog = false; root.dismiss_keyboard(); }
+    }
+
+    if (root.show_autodetect_dialog): AutoDetectDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        permission_granted: root.autodetect_permission_granted;
+        master_enabled: root.autodetect_master_enabled;
+        installed_apps: root.installed_bank_apps;
+        checked_count: root.checked_bank_apps_count;
+        detected_count: root.detected_tx_count;
+        open_permission_settings => { root.autodetect_open_permission(); }
+        open_app_info => { root.autodetect_open_app_info(); }
+        toggle_master => { root.autodetect_toggle_master(); }
+        toggle_app(pkg) => { root.autodetect_toggle_app(pkg); }
+        set_all_apps(en) => { root.autodetect_set_all_apps(en); }
+        refresh_apps => { root.autodetect_refresh(); }
+        simulate_tx => { root.autodetect_simulate(); }
+        close => { root.show_autodetect_dialog = false; root.dismiss_keyboard(); }
     }
 
     if (root.is_locked): PinLockOverlay {

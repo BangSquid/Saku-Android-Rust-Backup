@@ -1,12 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.saku.simpel"
-    android:versionCode="8"
-    android:versionName="0.6.0">
+    android:versionCode="9"
+    android:versionName="0.7.0">
 
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="35" />
+
+    <!-- Package visibility (Android 11-15) to detect installed Indonesian banking & e-wallet apps only -->
+    <queries>
+        <!-- Banks & Digital Banks -->
+        <package android:name="com.bca.mybca.omni.android" />
+        <package android:name="com.bca" />
+        <package android:name="id.co.bcadigital.blu" />
+        <package android:name="com.jago.digitalBanking" />
+        <package android:name="id.bmri.livin" />
+        <package android:name="id.co.bri.brimo" />
+        <package android:name="id.bni.wondr" />
+        <package android:name="src.com.bni" />
+        <package android:name="id.co.seabank.app" />
+        <package android:name="id.co.bankbsi.superapp" />
+        <package android:name="com.bsm.activity2" />
+        <package android:name="com.bnc.finance" />
+        <package android:name="com.btpn.dc" />
+        <package android:name="id.co.cimbniaga.mobile.android" />
+        <package android:name="net.permatabank.permatamobilex" />
+        <package android:name="id.co.superbank.mobile" />
+        <package android:name="com.allobank.allobank" />
+        <package android:name="com.ocbcnisp.onemobileapp" />
+        <package android:name="id.co.btn.mobilebanking.android" />
+        <package android:name="id.co.linebank" />
+        <package android:name="id.krom.app" />
+        <package android:name="com.bankraya.apps" />
+        <package android:name="id.co.bankbjb.digi" />
+        <package android:name="com.dwidasa.bjbs.mb.android" />
+        <package android:name="id.co.bankjatim.jconnect" />
+        <package android:name="com.jakone.mobile" />
+        <package android:name="com.dbank.pro" />
+        <package android:name="com.bankmega.msmile" />
+        <package android:name="id.co.bankmuamalat.din" />
+        <package android:name="com.noble.bsim" />
+        <!-- E-Wallets & Transfer -->
+        <package android:name="com.gojek.gopay" />
+        <package android:name="com.gojek.app" />
+        <package android:name="com.shopeepay.id" />
+        <package android:name="com.shopee.id" />
+        <package android:name="id.dana" />
+        <package android:name="ovo.id" />
+        <package android:name="com.telkom.mwallet" />
+        <package android:name="id.flip" />
+        <package android:name="id.isaku.app" />
+        <package android:name="com.astrapay.android" />
+        <package android:name="com.dokuwallet.android" />
+        <package android:name="id.motionpay.app" />
+        <!-- Investment -->
+        <package android:name="com.bibit.bibitid" />
+        <package android:name="com.bareksa.app" />
+        <package android:name="ajaib.co.id" />
+    </queries>
 
     <application
         android:label="Saku — Teman Nabung"
@@ -37,5 +89,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="app.saku.simpel.SakuNotificationService"
+            android:label="Saku Auto-Deteksi Transaksi"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
