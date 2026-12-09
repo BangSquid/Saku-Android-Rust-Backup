@@ -183,12 +183,30 @@ fn default_daily_mission() -> u64 {
     10_000
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SavingsChallenge {
+    #[serde(default)]
+    pub mode: u8, // 0: 7 Hari Bertahap, 1: 14 Hari Koin Rutin, 2: 30 Hari Disiplin
+    #[serde(default)]
+    pub completed_steps: u32,
+    #[serde(default)]
+    pub goal_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportOutcome {
+    Imported { goals: usize, entries: usize },
+    NeedsBackupPin,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavingsData {
     pub goals: Vec<Goal>,
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub recurring_plans: Vec<RecurringPlan>,
+    #[serde(default)]
+    pub challenge: SavingsChallenge,
     #[serde(default = "default_profile_name")]
     pub profile_name: String,
     #[serde(default = "default_true")]
@@ -225,6 +243,7 @@ impl Default for SavingsData {
             goals: Vec::new(),
             entries: Vec::new(),
             recurring_plans: Vec::new(),
+            challenge: SavingsChallenge::default(),
             profile_name: default_profile_name(),
             animations_enabled: true,
             performance_tier: Some(2),
@@ -352,6 +371,9 @@ impl SavingsData {
         } else {
             self.daily_mission_target = self.daily_mission_target.min(MAX_RUPIAH);
         }
+        self.challenge.mode %= 3;
+        let (_, total_steps, _) = challenge_spec(self.challenge.mode);
+        self.challenge.completed_steps = self.challenge.completed_steps.min(total_steps);
         self.next_id = next;
     }
 }
@@ -942,38 +964,68 @@ impl Store {
         items
     }
 
-    pub fn restore_backup(&mut self, export_dir: &Path, filename: &str) -> Result<usize, String> {
+    pub fn export_payload_string(&self) -> Result<String, String> {
+        if self.vault_locked {
+            return Err("Brankas sedang terkunci. Buka PIN terlebih dahulu.".to_owned());
+        }
+        let mut bytes = self
+            .serialize_for_storage()
+            .map_err(|_| "Gagal menyiapkan data ekspor.".to_owned())?;
+        let text = String::from_utf8(bytes.clone())
+            .map_err(|_| "Gagal mengonversi data ekspor ke UTF-8.".to_owned());
+        zeroize_bytes(&mut bytes);
+        text
+    }
+
+    pub fn import_payload_str(
+        &mut self,
+        export_dir: &Path,
+        raw_input: &str,
+        backup_pin: Option<&str>,
+    ) -> Result<ImportOutcome, String> {
         if self.vault_locked {
             return Err("Buka brankas dengan PIN terlebih dahulu.".to_owned());
         }
-        if !is_safe_backup_filename(filename) {
-            return Err("Nama file backup tidak valid.".to_owned());
-        }
-        let target = export_dir.join(filename);
-        let meta = fs::metadata(&target).map_err(|_| "File backup tidak ditemukan.".to_owned())?;
-        if !meta.is_file() || meta.len() > MAX_BACKUP_BYTES {
-            return Err("Ukuran atau jenis file backup tidak valid.".to_owned());
+        let mut trimmed = raw_input.trim();
+        if let Some(stripped) = trimmed.strip_prefix("```json") {
+            trimmed = stripped.trim();
+            if let Some(end_stripped) = trimmed.strip_suffix("```") {
+                trimmed = end_stripped.trim();
+            }
+        } else if let Some(stripped) = trimmed.strip_prefix("```") {
+            trimmed = stripped.trim();
+            if let Some(end_stripped) = trimmed.strip_suffix("```") {
+                trimmed = end_stripped.trim();
+            }
         }
 
-        let parsed = try_parse_disk_file(&target)
-            .ok_or_else(|| "Format JSON backup rusak atau tidak dikenali.".to_owned())?;
+        if trimmed.is_empty() {
+            return Err("Data JSON backup masih kosong.".to_owned());
+        }
+        if trimmed.len() > MAX_BACKUP_BYTES as usize {
+            return Err("Ukuran data backup terlalu besar (maks. 5 MB).".to_owned());
+        }
+
+        let parsed = if let Ok(env) = serde_json::from_str::<VaultEnvelope>(trimmed)
+            && env.saku_vault_version == 1
+            && env.cipher == "chacha20-poly1305"
+        {
+            ParsedDiskFile::Vault(env)
+        } else {
+            serde_json::from_str::<SavingsData>(trimmed)
+                .map(ParsedDiskFile::Plain)
+                .map_err(|_| "Format JSON backup tidak valid atau rusak.".to_owned())?
+        };
 
         let mut restored = match parsed {
             ParsedDiskFile::Plain(data) => data,
             ParsedDiskFile::Vault(env) => {
-                let Some(vk) = &self.vault_key else {
-                    return Err(
-                        "File backup ini terenkripsi PIN. Aktifkan PIN yang sama terlebih dahulu di Setelan."
-                            .to_owned(),
-                    );
-                };
-                if env.salt_hex != self.vault_salt_hex || env.kdf_iters.max(1) != self.vault_kdf_iters
-                {
-                    return Err(
-                        "Backup terenkripsi memakai kunci/PIN versi berbeda dan tidak cocok dengan sesi aktif."
-                            .to_owned(),
-                    );
+                let iters = env.kdf_iters;
+                if !(1_000..=300_000).contains(&iters) {
+                    return Err("Parameter keamanan file backup tidak valid.".to_owned());
                 }
+                let salt = hex_decode(&env.salt_hex)
+                    .ok_or_else(|| "Format salt backup terenkripsi rusak.".to_owned())?;
                 let nonce: [u8; 12] = hex_decode(&env.nonce_hex)
                     .and_then(|v| v.try_into().ok())
                     .ok_or_else(|| "Nonce backup terenkripsi rusak.".to_owned())?;
@@ -982,13 +1034,39 @@ impl Store {
                 let tag: [u8; 16] = hex_decode(&env.tag_hex)
                     .and_then(|v| v.try_into().ok())
                     .ok_or_else(|| "Tag integritas backup terenkripsi rusak.".to_owned())?;
-                let aad = vault_aad(&env.salt_hex, env.kdf_iters.max(1));
-                let mut pt = chacha20_poly1305_decrypt(vk, &nonce, &aad, &ct, &tag)
-                    .map_err(|e| e.to_owned())?;
-                let res = serde_json::from_slice::<SavingsData>(&pt)
-                    .map_err(|_| "Isi backup terenkripsi tidak valid.".to_owned());
-                zeroize_bytes(&mut pt);
-                res?
+                let aad = vault_aad(&env.salt_hex, iters);
+
+                let pin_clean = backup_pin.map(str::trim).filter(|s| !s.is_empty());
+                if let Some(pin) = pin_clean {
+                    let (mut vk, verify_hash) = derive_vault_keys(pin, &salt, iters);
+                    let pt_res = chacha20_poly1305_decrypt(&vk, &nonce, &aad, &ct, &tag);
+                    zeroize_bytes(&mut vk);
+                    let mut pt = pt_res
+                        .map_err(|_| "PIN backup salah atau data terenkripsi rusak.".to_owned())?;
+                    let parsed_data = serde_json::from_slice::<SavingsData>(&pt)
+                        .map_err(|_| "Isi backup terenkripsi tidak valid.".to_owned());
+                    zeroize_bytes(&mut pt);
+                    let decrypted = parsed_data?;
+                    if !decrypted.pin_hash.is_empty()
+                        && let Some(expected_hash) = hex_decode(&decrypted.pin_hash)
+                        && !crate::security::ct_eq(&verify_hash, &expected_hash)
+                    {
+                        return Err("Verifikasi PIN backup gagal.".to_owned());
+                    }
+                    decrypted
+                } else if let Some(vk) = &self.vault_key
+                    && env.salt_hex == self.vault_salt_hex
+                    && iters == self.vault_kdf_iters
+                {
+                    let mut pt = chacha20_poly1305_decrypt(vk, &nonce, &aad, &ct, &tag)
+                        .map_err(|e| e.to_owned())?;
+                    let res = serde_json::from_slice::<SavingsData>(&pt)
+                        .map_err(|_| "Isi backup terenkripsi tidak valid.".to_owned());
+                    zeroize_bytes(&mut pt);
+                    res?
+                } else {
+                    return Ok(ImportOutcome::NeedsBackupPin);
+                }
             }
         };
 
@@ -1012,12 +1090,17 @@ impl Store {
             }
         }
 
-        // Preserve active PIN lock credentials so backup restore can never bypass PIN protection.
+        // Preserve this device's active PIN credentials (or clear old vault PIN if current device has no PIN).
         if self.is_pin_enabled() {
             restored.pin_salt = self.data.pin_salt.clone();
             restored.pin_hash = self.data.pin_hash.clone();
-            restored.pin_failed_attempts = self.data.pin_failed_attempts;
-            restored.pin_lockout_until = self.data.pin_lockout_until;
+            restored.pin_failed_attempts = 0;
+            restored.pin_lockout_until = 0;
+        } else {
+            restored.pin_salt.clear();
+            restored.pin_hash.clear();
+            restored.pin_failed_attempts = 0;
+            restored.pin_lockout_until = 0;
         }
         restored.normalize_ids();
 
@@ -1025,30 +1108,44 @@ impl Store {
         self.data = restored;
         if self.save().is_err() {
             self.data = prev;
-            return Err("Gagal menyimpan data hasil pemulihan.".to_owned());
+            return Err("Gagal menyimpan data hasil impor.".to_owned());
         }
-        Ok(self.data.goals.len())
+        Ok(ImportOutcome::Imported {
+            goals: self.data.goals.len(),
+            entries: self.data.entries.len(),
+        })
     }
 
-    pub fn export_csv(&self, export_dir: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    pub fn restore_backup(&mut self, export_dir: &Path, filename: &str) -> Result<usize, String> {
         if self.vault_locked {
-            return Err("Brankas sedang terkunci.".into());
+            return Err("Buka brankas dengan PIN terlebih dahulu.".to_owned());
         }
-        fs::create_dir_all(export_dir)?;
-        set_owner_only_permissions(export_dir, true);
-        let now = Local::now();
-        let filename = format!(
-            "saku-laporan-{:04}{:02}{:02}-{:02}{:02}{:02}.csv",
-            now.year(),
-            now.month(),
-            now.day(),
-            now.hour(),
-            now.minute(),
-            now.second()
-        );
+        if !is_safe_backup_filename(filename) {
+            return Err("Nama file backup tidak valid.".to_owned());
+        }
         let target = export_dir.join(filename);
+        let meta = fs::metadata(&target).map_err(|_| "File backup tidak ditemukan.".to_owned())?;
+        if !meta.is_file() || meta.len() > MAX_BACKUP_BYTES {
+            return Err("Ukuran atau jenis file backup tidak valid.".to_owned());
+        }
+        let raw = fs::read_to_string(&target)
+            .map_err(|_| "Format JSON backup rusak atau tidak dapat dibaca.".to_owned())?;
+        match self.import_payload_str(export_dir, &raw, None)? {
+            ImportOutcome::Imported { goals, .. } => Ok(goals),
+            ImportOutcome::NeedsBackupPin => Err(
+                "File backup ini terenkripsi PIN berbeda. Gunakan menu Impor & Ekspor dan masukkan PIN backup."
+                    .to_owned(),
+            ),
+        }
+    }
 
-        let mut csv = String::from("\u{FEFF}Tanggal,Waktu,Jenis,Target,Tujuan Transfer,Sumber Dana,Nominal (Rp),Catatan\n");
+    pub fn export_csv_string(&self) -> Result<String, String> {
+        if self.vault_locked {
+            return Err("Brankas sedang terkunci.".to_owned());
+        }
+        let mut csv = String::from(
+            "\u{FEFF}Tanggal,Waktu,Jenis,Target,Tujuan Transfer,Sumber Dana,Nominal (Rp),Catatan\n",
+        );
         for entry in &self.data.entries {
             let (date_str, time_str) =
                 DateTime::<Utc>::from_timestamp(entry.created_at as i64, 0)
@@ -1077,7 +1174,26 @@ impl Store {
                 escape_csv_cell(&entry.note),
             ));
         }
+        Ok(csv)
+    }
 
+    pub fn export_csv(&self, export_dir: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let csv = self
+            .export_csv_string()
+            .map_err(std::io::Error::other)?;
+        fs::create_dir_all(export_dir)?;
+        set_owner_only_permissions(export_dir, true);
+        let now = Local::now();
+        let filename = format!(
+            "saku-laporan-{:04}{:02}{:02}-{:02}{:02}{:02}.csv",
+            now.year(),
+            now.month(),
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second()
+        );
+        let target = export_dir.join(filename);
         write_secure_file(&target, csv.as_bytes())?;
         Ok(target)
     }
@@ -2340,10 +2456,110 @@ pub fn resolve_distinct_index(chosen: usize, other: usize, count: usize) -> usiz
     }
 }
 
+pub fn challenge_spec(mode: u8) -> (&'static str, u32, u64) {
+    match mode % 3 {
+        0 => ("7 Hari Bertahap", 7, 140_000),
+        1 => ("14 Hari Koin Rutin", 14, 140_000),
+        _ => ("30 Hari Disiplin", 30, 600_000),
+    }
+}
+
+pub fn challenge_step_amount(mode: u8, step_index: u32) -> u64 {
+    let (_, total_steps, _) = challenge_spec(mode);
+    let idx = step_index.min(total_steps.saturating_sub(1));
+    match mode % 3 {
+        0 => (idx as u64 + 1) * 5_000,
+        1 => 10_000,
+        _ => 20_000,
+    }
+}
+
+pub fn challenge_saved_so_far(mode: u8, completed_steps: u32) -> u64 {
+    let (_, total_steps, _) = challenge_spec(mode);
+    let done = completed_steps.min(total_steps);
+    (0..done).fold(0_u64, |acc, idx| acc.saturating_add(challenge_step_amount(mode, idx)))
+}
+
+pub fn set_or_reset_challenge(data: &mut SavingsData, mode: u8, reset: bool) {
+    let clean_mode = mode % 3;
+    if reset || data.challenge.mode != clean_mode {
+        data.challenge.mode = clean_mode;
+        data.challenge.completed_steps = 0;
+    }
+}
+
+pub fn stamp_challenge(
+    data: &mut SavingsData,
+    goal_id: u64,
+    wallet: WalletKind,
+    now: u64,
+) -> Result<(DepositOutcome, u64, bool), &'static str> {
+    let mode = data.challenge.mode % 3;
+    let (title, total_steps, _) = challenge_spec(mode);
+    if data.challenge.completed_steps >= total_steps {
+        return Err("Tantangan sudah tuntas! Klik Ulang untuk mulai putaran baru 🎉");
+    }
+    let step = data.challenge.completed_steps;
+    let amount = challenge_step_amount(mode, step);
+    let note = format!("Tantangan {title} (#{})", step + 1);
+    let outcome = record_deposit(data, goal_id, amount, &note, wallet, now)?;
+    data.challenge.completed_steps = (step + 1).min(total_steps);
+    data.challenge.goal_id = goal_id;
+    let finished = data.challenge.completed_steps >= total_steps;
+    Ok((outcome, amount, finished))
+}
+
+pub fn simulate_goal_plan(
+    target: u64,
+    saved: u64,
+    deadline_choice: i32,
+    daily_mission: u64,
+) -> String {
+    if target == 0 {
+        return "Masukkan nominal target untuk simulasi cicilan nabung ✨".to_owned();
+    }
+    let rem = target.saturating_sub(saved);
+    if rem == 0 {
+        return "Target sudah tercapai 100%! 🎉".to_owned();
+    }
+    let days_opt: Option<u64> = match deadline_choice {
+        1 => Some(30),
+        2 => Some(90),
+        3 => Some(180),
+        4 => Some(365),
+        _ => None,
+    };
+    if let Some(days) = days_opt {
+        let daily = rem.div_ceil(days);
+        let weeks = (days / 7).max(1);
+        let weekly = rem.div_ceil(weeks);
+        return format!(
+            "Simulasi: {}/hari · {}/minggu ({days} hari)",
+            format_compact_rupiah(daily),
+            format_compact_rupiah(weekly)
+        );
+    }
+    let pace = daily_mission.max(5_000);
+    let est_days = rem.div_ceil(pace);
+    format!(
+        "Dengan {}/hari, tercapai dalam ~{est_days} hari 🌱",
+        format_compact_rupiah(pace)
+    )
+}
+
+pub fn projected_monthly_saving(entries: &[Entry], now_secs: u64) -> u64 {
+    let cutoff = now_secs.saturating_sub(30 * 86_400);
+    entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::Deposit && e.created_at >= cutoff && e.created_at <= now_secs)
+        .fold(0_u64, |acc, e| acc.saturating_add(e.amount))
+}
+
 pub fn reset_all_data(data: &mut SavingsData) {
     data.goals.clear();
     data.entries.clear();
     data.recurring_plans.clear();
+    data.challenge = SavingsChallenge::default();
 }
 
 #[cfg(test)]
@@ -2615,5 +2831,75 @@ mod tests {
         toggle_archive_goal(&mut data, g1);
         assert_eq!(due_recurring_plans(&data, now).len(), 0);
         assert!(execute_recurring_plan(&mut data, pid, now).is_err());
+    }
+
+    #[test]
+    fn cross_device_encrypted_backup_import_works_with_backup_pin() {
+        let base = std::env::temp_dir().join(format!("saku_xdev_test_{}", now_seconds()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let dir_a = base.join("device_a");
+        let dir_b = base.join("device_b");
+        let exp_b = base.join("exports_b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let (mut store_a, _) = Store::load(dir_a.join("savings.json"));
+        let g1 = add_goal(&mut store_a.data, "Dana HP Lama", 2_500_000, "📱", 3, 0, 10_000).unwrap();
+        record_deposit(&mut store_a.data, g1, 750_000, "Transfer lama", WalletKind::Bank, 10_000).unwrap();
+        store_a.enable_or_change_pin(None, "258049").unwrap();
+        let exported = store_a.export_payload_string().unwrap();
+
+        // Device B has a DIFFERENT PIN ("804219") and imports Device A's encrypted backup.
+        let (mut store_b, _) = Store::load(dir_b.join("savings.json"));
+        store_b.enable_or_change_pin(None, "804219").unwrap();
+
+        assert_eq!(
+            store_b.import_payload_str(&exp_b, &exported, None).unwrap(),
+            ImportOutcome::NeedsBackupPin
+        );
+        assert!(store_b.import_payload_str(&exp_b, &exported, Some("999999")).is_err());
+
+        let outcome = store_b.import_payload_str(&exp_b, &exported, Some("258049")).unwrap();
+        assert_eq!(outcome, ImportOutcome::Imported { goals: 1, entries: 1 });
+        assert_eq!(store_b.data.goals[0].name, "Dana HP Lama");
+        assert_eq!(store_b.data.goals[0].saved, 750_000);
+
+        // Device B's own PIN ("804219") must still unlock Device B!
+        store_b.lock_vault();
+        assert!(store_b.unlock_with_pin("258049", 20_000).is_err());
+        store_b.unlock_with_pin("804219", 20_050).unwrap();
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn savings_challenge_and_goal_simulation_work() {
+        let mut data = SavingsData::default();
+        let now = 1_750_000_000;
+        let g1 = add_goal(&mut data, "Tabungan Kilat", 500_000, "🌻", 0, 0, now).unwrap();
+
+        assert_eq!(challenge_spec(0), ("7 Hari Bertahap", 7, 140_000));
+        assert_eq!(challenge_step_amount(0, 0), 5_000);
+        assert_eq!(challenge_step_amount(0, 6), 35_000);
+        assert_eq!(challenge_saved_so_far(0, 7), 140_000);
+
+        for step in 0..7 {
+            let (_, amt, finished) = stamp_challenge(&mut data, g1, WalletKind::Cash, now + step as u64).unwrap();
+            assert_eq!(amt, (step as u64 + 1) * 5_000);
+            assert_eq!(finished, step == 6);
+        }
+        assert_eq!(data.goals[0].saved, 140_000);
+        assert!(stamp_challenge(&mut data, g1, WalletKind::Cash, now + 10).is_err());
+
+        set_or_reset_challenge(&mut data, 1, true);
+        assert_eq!(data.challenge.mode, 1);
+        assert_eq!(data.challenge.completed_steps, 0);
+
+        let sim_90 = simulate_goal_plan(3_000_000, 0, 2, 10_000);
+        assert!(sim_90.contains("Simulasi:") && sim_90.contains("90 hari"));
+        let sim_done = simulate_goal_plan(500_000, 500_000, 1, 10_000);
+        assert!(sim_done.contains("100%"));
     }
 }

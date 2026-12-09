@@ -41,7 +41,7 @@ if ($DebugBuild) {
     cargo apk2 build --lib --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $srcApk = Join-Path $TargetDir "debug\apk\saku.apk"
-    $outApk = Join-Path $PSScriptRoot "dist\Saku-v0.5.0-debug.apk"
+    $outApk = Join-Path $PSScriptRoot "dist\Saku-v0.6.0-debug.apk"
     Copy-Item -Force $srcApk $outApk
     Write-Host "Debug APK written to: $outApk"
     exit 0
@@ -94,7 +94,7 @@ if ((Test-Path $soPath) -and (Test-Path $llvmNm)) {
 }
 
 $srcApk = Join-Path $TargetDir "release\apk\saku.apk"
-$outApk = Join-Path $PSScriptRoot "dist\Saku-v0.5.0-android.apk"
+$outApk = Join-Path $PSScriptRoot "dist\Saku-v0.6.0-android.apk"
 Copy-Item -Force $srcApk $outApk
 
 $apksigner = Join-Path $SdkRoot "build-tools\35.0.1\apksigner.bat"

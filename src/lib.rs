@@ -3,20 +3,23 @@ pub mod security;
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use model::{
-    EntryKind, Goal, RecurrenceFreq, RecurringPlan, SavingsData, Store, WalletKind, add_goal,
-    add_recurring_plan, best_saving_streak, choice_from_deadline, compute_analytics,
-    compute_badges, daily_mission_progress, date_time_label, delete_entry, delete_goal,
-    delete_recurring_plan, due_recurring_plans, execute_recurring_plan, format_compact_rupiah,
-    format_masked, format_rupiah, format_signed_rupiah, goal_pace_text, icon_to_index,
-    index_to_icon, level_progress_percent, load_demo_data, mascot_next_text, mascot_speech_quote,
-    mascot_stage_name, now_seconds, parse_rupiah_input, record_deposit, record_transfer,
-    record_withdrawal, reset_all_data, saving_streak, savings_level, skip_recurring_plan,
-    time_of_day_greeting, today_deposited, toggle_archive_goal, toggle_lock_goal, toggle_pin_goal,
-    toggle_recurring_plan, resolve_distinct_index, update_goal, wallet_breakdown, weekly_breakdown,
+    EntryKind, ImportOutcome, RecurrenceFreq, RecurringPlan, SavingsData, Store, WalletKind, Goal,
+    add_goal, add_recurring_plan, best_saving_streak, challenge_saved_so_far, challenge_spec,
+    challenge_step_amount, choice_from_deadline, compute_analytics, compute_badges,
+    daily_mission_progress, date_time_label, delete_entry, delete_goal, delete_recurring_plan,
+    due_recurring_plans, execute_recurring_plan, format_compact_rupiah, format_masked,
+    format_rupiah, format_signed_rupiah, goal_pace_text, icon_to_index, index_to_icon,
+    level_progress_percent, load_demo_data, mascot_next_text, mascot_speech_quote,
+    mascot_stage_name, now_seconds, parse_rupiah_input, projected_monthly_saving, record_deposit,
+    record_transfer, record_withdrawal, reset_all_data, resolve_distinct_index, saving_streak,
+    savings_level, set_or_reset_challenge, simulate_goal_plan, skip_recurring_plan,
+    stamp_challenge, time_of_day_greeting, today_deposited, toggle_archive_goal,
+    toggle_lock_goal, toggle_pin_goal, toggle_recurring_plan, update_goal, wallet_breakdown,
+    weekly_breakdown,
 };
 use security::zeroize_string;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
 
 slint::include_modules!();
 
@@ -31,14 +34,28 @@ enum PendingConfirm {
     LoadDemo,
 }
 
+#[derive(Default)]
+struct PlatformOps {
+    show_kbd: Option<Box<dyn Fn()>>,
+    hide_kbd: Option<Box<dyn Fn()>>,
+    export_doc: Option<Rc<dyn Fn(&str, &str, &str)>>,
+    pick_import_doc: Option<Box<dyn Fn()>>,
+    share_text: Option<Box<dyn Fn(&str, &str)>>,
+    copy_clipboard: Option<Box<dyn Fn(&str)>>,
+    request_clipboard: Option<Box<dyn Fn()>>,
+}
+
 struct AppRuntime {
     store: Store,
     export_dir: PathBuf,
     poke_count: u32,
+    poke_combo: u8,
+    last_poke_at: Option<Instant>,
     toast_seq: u64,
     mascot_seq: u64,
     hop_seq: u64,
     pending_confirm: PendingConfirm,
+    pending_import_json: Option<String>,
     selected_week_day: usize,
     goal_filter: i32,
     history_filter: i32,
@@ -46,6 +63,9 @@ struct AppRuntime {
     history_search: String,
     deadline_modified: bool,
     pin_buffer: String,
+    portal_timer: slint::Timer,
+    burst_timer: slint::Timer,
+    celeb_timer: slint::Timer,
 }
 
 fn ordered_active_goals(data: &SavingsData) -> Vec<&Goal> {
@@ -128,6 +148,312 @@ fn trigger_mascot_hop(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
             ui.set_mascot_poke_hop(false);
         }
     });
+}
+
+fn trigger_mascot_burst(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>, label: &str) {
+    if !ui.global::<Theme>().get_animations_enabled() {
+        return;
+    }
+    ui.set_mascot_burst_label(label.into());
+    ui.set_mascot_burst_t(0.02);
+
+    let weak = ui.as_weak();
+    let rt_weak = Rc::clone(runtime);
+    let step = Rc::new(RefCell::new(0_u32));
+    runtime.borrow().burst_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(16),
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                rt_weak.borrow().burst_timer.stop();
+                return;
+            };
+            let mut cur = step.borrow_mut();
+            *cur += 1;
+            const TOTAL: u32 = 30;
+            if *cur >= TOTAL {
+                ui.set_mascot_burst_t(0.0);
+                rt_weak.borrow().burst_timer.stop();
+            } else {
+                let t = *cur as f32 / TOTAL as f32;
+                let eased = 1.0 - (1.0 - t).powi(2);
+                ui.set_mascot_burst_t(eased);
+            }
+        },
+    );
+}
+
+fn trigger_celebration(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
+    if !ui.global::<Theme>().get_animations_enabled() {
+        return;
+    }
+    ui.set_celebration_progress(0.0);
+    ui.set_celebration_active(true);
+
+    let weak = ui.as_weak();
+    let rt_weak = Rc::clone(runtime);
+    let step = Rc::new(RefCell::new(0_u32));
+    runtime.borrow().celeb_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(16),
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                rt_weak.borrow().celeb_timer.stop();
+                return;
+            };
+            let mut cur = step.borrow_mut();
+            *cur += 1;
+            const TOTAL: u32 = 52;
+            if *cur >= TOTAL {
+                ui.set_celebration_active(false);
+                ui.set_celebration_progress(0.0);
+                rt_weak.borrow().celeb_timer.stop();
+            } else {
+                ui.set_celebration_progress(*cur as f32 / TOTAL as f32);
+            }
+        },
+    );
+}
+
+fn theme_portal_colors(palette_index: u8, dark_mode: bool) -> (slint::Color, slint::Color) {
+    if dark_mode {
+        match palette_index {
+            1 => (
+                slint::Color::from_rgb_u8(0x16, 0x1c, 0x17),
+                slint::Color::from_rgb_u8(0x9c, 0xc9, 0x7f),
+            ),
+            2 => (
+                slint::Color::from_rgb_u8(0x1d, 0x16, 0x1b),
+                slint::Color::from_rgb_u8(0xf2, 0x9a, 0xb4),
+            ),
+            3 => (
+                slint::Color::from_rgb_u8(0x15, 0x19, 0x22),
+                slint::Color::from_rgb_u8(0x7e, 0xbc, 0xf5),
+            ),
+            _ => (
+                slint::Color::from_rgb_u8(0x19, 0x16, 0x19),
+                slint::Color::from_rgb_u8(0xff, 0xcf, 0x6e),
+            ),
+        }
+    } else {
+        match palette_index {
+            1 => (
+                slint::Color::from_rgb_u8(0xf3, 0xf7, 0xee),
+                slint::Color::from_rgb_u8(0xa8, 0xd4, 0x89),
+            ),
+            2 => (
+                slint::Color::from_rgb_u8(0xff, 0xf3, 0xf6),
+                slint::Color::from_rgb_u8(0xff, 0xb4, 0xca),
+            ),
+            3 => (
+                slint::Color::from_rgb_u8(0xf1, 0xf7, 0xfe),
+                slint::Color::from_rgb_u8(0x8f, 0xc8, 0xff),
+            ),
+            _ => (
+                slint::Color::from_rgb_u8(0xff, 0xf6, 0xea),
+                slint::Color::from_rgb_u8(0xff, 0xd7, 0x73),
+            ),
+        }
+    }
+}
+
+fn trigger_theme_portal(
+    ui: &MainWindow,
+    runtime: &Rc<RefCell<AppRuntime>>,
+    target_dark: bool,
+    target_palette: u8,
+    toast_msg: &'static str,
+    toast_kind: i32,
+) {
+    let persisted = {
+        let mut state = runtime.borrow_mut();
+        let prev_dark = state.store.data.dark_mode;
+        let prev_palette = state.store.data.theme_index;
+        state.store.data.dark_mode = target_dark;
+        state.store.data.theme_index = target_palette;
+        if state.store.save().is_err() {
+            state.store.data.dark_mode = prev_dark;
+            state.store.data.theme_index = prev_palette;
+            false
+        } else {
+            true
+        }
+    };
+    if !persisted {
+        show_toast(ui, runtime, "Pengaturan tampilan belum tersimpan.", 2);
+        return;
+    }
+
+    if !ui.global::<Theme>().get_animations_enabled() {
+        refresh_ui(ui, &runtime.borrow());
+        show_toast(ui, runtime, toast_msg, toast_kind);
+        return;
+    }
+
+    let (bg, ring) = theme_portal_colors(target_palette, target_dark);
+    ui.set_portal_bg(bg);
+    ui.set_portal_ring(ring);
+    ui.set_portal_to_dark(target_dark);
+    ui.set_portal_expand(0.04);
+    ui.set_portal_opacity(1.0);
+    ui.set_portal_active(true);
+
+    let weak = ui.as_weak();
+    let rt_weak = Rc::clone(runtime);
+    let step = Rc::new(RefCell::new(0_u32));
+    let switched = Rc::new(RefCell::new(false));
+    runtime.borrow().portal_timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(16),
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                rt_weak.borrow().portal_timer.stop();
+                return;
+            };
+            let mut cur = step.borrow_mut();
+            *cur += 1;
+            const EXPAND_FRAMES: u32 = 16;
+            const FADE_FRAMES: u32 = 10;
+            const TOTAL_FRAMES: u32 = EXPAND_FRAMES + FADE_FRAMES;
+
+            if *cur <= EXPAND_FRAMES {
+                let t = *cur as f32 / EXPAND_FRAMES as f32;
+                let eased = 1.0 - (1.0 - t).powi(3);
+                ui.set_portal_expand(eased.max(0.04));
+                if *cur == EXPAND_FRAMES && !*switched.borrow() {
+                    *switched.borrow_mut() = true;
+                    refresh_ui(&ui, &rt_weak.borrow());
+                    show_toast(&ui, &rt_weak, toast_msg, toast_kind);
+                }
+            } else if *cur < TOTAL_FRAMES {
+                let fade_t = (*cur - EXPAND_FRAMES) as f32 / FADE_FRAMES as f32;
+                ui.set_portal_expand(1.0);
+                ui.set_portal_opacity((1.0 - fade_t).clamp(0.0, 1.0));
+            } else {
+                ui.set_portal_active(false);
+                ui.set_portal_expand(0.0);
+                ui.set_portal_opacity(1.0);
+                rt_weak.borrow().portal_timer.stop();
+            }
+        },
+    );
+}
+
+fn update_goal_simulation(ui: &MainWindow, data: &SavingsData) {
+    let target = parse_rupiah_input(&ui.get_goal_target()).unwrap_or(0);
+    let saved = if ui.get_goal_form_editing() {
+        let gid = ui.get_editing_goal_id().max(0) as u64;
+        data.goals
+            .iter()
+            .find(|g| g.id == gid)
+            .map(|g| g.saved)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let sim = simulate_goal_plan(
+        target,
+        saved,
+        ui.get_goal_deadline_choice(),
+        data.daily_mission_target,
+    );
+    ui.set_goal_simulation_text(sim.into());
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_copy_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(mut child) = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$input | Out-String -Stream | Set-Clipboard",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_read_clipboard() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+fn handle_import_submit(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
+    let raw = ui.get_import_text().to_string();
+    let mut pin_str = ui.get_import_pin().to_string();
+    let trimmed_pin = pin_str.trim().to_owned();
+    let pin_opt = if trimmed_pin.is_empty() {
+        None
+    } else {
+        Some(trimmed_pin.as_str())
+    };
+    let result = {
+        let mut state = runtime.borrow_mut();
+        let export_dir = state.export_dir.clone();
+        state.store.import_payload_str(&export_dir, &raw, pin_opt)
+    };
+    zeroize_string(&mut pin_str);
+
+    match result {
+        Ok(ImportOutcome::Imported { goals, entries }) => {
+            ui.set_import_text("".into());
+            ui.set_import_pin("".into());
+            ui.set_import_needs_pin(false);
+            ui.set_import_status_text("".into());
+            ui.set_import_status_is_error(false);
+            ui.set_show_import_export_dialog(false);
+            ui.global::<Theme>().invoke_dismiss_soft_keyboard();
+            sync_settings_drafts(ui, &runtime.borrow().store.data);
+            refresh_ui(ui, &runtime.borrow());
+            trigger_mascot_burst(ui, runtime, "✨ Impor Sukses!");
+            trigger_celebration(ui, runtime);
+            show_toast(
+                ui,
+                runtime,
+                &format!("Berhasil mengimpor {goals} target & {entries} catatan! 🎉"),
+                0,
+            );
+        }
+        Ok(ImportOutcome::NeedsBackupPin) => {
+            ui.set_import_needs_pin(true);
+            ui.set_import_status_is_error(true);
+            ui.set_import_status_text(
+                "Cadangan ini terenkripsi PIN. Masukkan PIN HP asal lalu ketuk Pulihkan.".into(),
+            );
+        }
+        Err(msg) => {
+            ui.set_import_status_is_error(true);
+            ui.set_import_status_text(msg.into());
+        }
+    }
 }
 
 fn sync_selected_goal_amounts(ui: &MainWindow, data: &SavingsData) {
@@ -356,6 +682,9 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
 
     if rt.store.is_vault_locked() {
         ui.set_total_text("Rp ••••".into());
+        ui.set_projected_monthly_text("Rp ••••".into());
+        ui.set_challenge_done(false);
+        ui.set_challenge_percent(0.0);
         ui.set_mascot_quote("Brankas terkunci aman · ChaCha20-Poly1305 🔐".into());
         ui.set_has_goals(false);
         ui.set_can_transfer(false);
@@ -409,6 +738,12 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_lifetime_saved_text(
         format_masked(format_rupiah(analytics.lifetime_saved), hide).into(),
     );
+    let projected = projected_monthly_saving(&data.entries, now_secs);
+    ui.set_projected_monthly_text(if projected == 0 {
+        "Belum ada laju 30 hari".into()
+    } else {
+        format_masked(format!("{} / 30 hari", format_rupiah(projected)), hide).into()
+    });
     ui.set_retention_text(format!("{}%", analytics.retention_percent).into());
     ui.set_archived_goal_count(analytics.archived_goals as i32);
 
@@ -671,6 +1006,35 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_badges(ModelRc::new(VecModel::from(badge_items)));
     ui.set_backups(ModelRc::new(VecModel::from(backup_items)));
 
+    // Tantangan Celengan Seru
+    let ch = &data.challenge;
+    let (ch_title, ch_steps, ch_target) = challenge_spec(ch.mode);
+    let ch_saved = challenge_saved_so_far(ch.mode, ch.completed_steps);
+    let ch_done = ch.completed_steps >= ch_steps;
+    let ch_next = if ch_done {
+        0
+    } else {
+        challenge_step_amount(ch.mode, ch.completed_steps)
+    };
+    ui.set_challenge_mode((ch.mode % 3) as i32);
+    ui.set_challenge_title(format!("{ch_title} · Target {}", format_rupiah(ch_target)).into());
+    ui.set_challenge_progress_text(
+        format!(
+            "{}/{} langkah · Terkumpul {}",
+            ch.completed_steps.min(ch_steps),
+            ch_steps,
+            format_masked(format_rupiah(ch_saved), hide)
+        )
+        .into(),
+    );
+    ui.set_challenge_percent((ch.completed_steps as f32 / ch_steps.max(1) as f32).clamp(0.0, 1.0));
+    ui.set_challenge_done(ch_done);
+    ui.set_challenge_next_label(if ch_done {
+        "Tantangan Selesai! 🎉".into()
+    } else {
+        format!("Cap Langkah #{} · +{}", ch.completed_steps + 1, format_rupiah(ch_next)).into()
+    });
+
     sync_selected_goal_amounts(ui, data);
 }
 
@@ -717,6 +1081,10 @@ fn show_deposit_outcome_toast(
     amount: u64,
 ) {
     trigger_mascot_hop(ui, runtime);
+    trigger_mascot_burst(ui, runtime, &format!("+{}", format_compact_rupiah(amount)));
+    if outcome.level_up || outcome.goal_just_completed {
+        trigger_celebration(ui, runtime);
+    }
     if outcome.level_up {
         if ui.global::<Theme>().get_animations_enabled() {
             ui.set_mascot_levelup(true);
@@ -786,6 +1154,7 @@ fn lock_ui_session(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
     ui.set_show_goal_dialog(false);
     ui.set_show_plan_dialog(false);
     ui.set_show_confirm_dialog(false);
+    ui.set_show_import_export_dialog(false);
     ui.set_show_quick_sheet(false);
     ui.set_is_locked(true);
     ui.global::<Theme>().invoke_dismiss_soft_keyboard();
@@ -799,12 +1168,14 @@ type BgHookSlot = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 #[cfg(not(target_os = "android"))]
 type BgHookSlot = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
+#[cfg(target_os = "android")]
+static ANDROID_UI: std::sync::Mutex<Option<slint::Weak<MainWindow>>> = std::sync::Mutex::new(None);
+
 fn run_app(
     path: PathBuf,
     export_dir: PathBuf,
     on_background: Option<BgHookSlot>,
-    on_request_keyboard: Option<Box<dyn Fn()>>,
-    on_dismiss_keyboard: Option<Box<dyn Fn()>>,
+    platform: PlatformOps,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (store, recovered_from_corrupt) = Store::load(path);
     let initial_locked = store.is_vault_locked();
@@ -825,10 +1196,13 @@ fn run_app(
         store,
         export_dir: export_dir.clone(),
         poke_count: 0,
+        poke_combo: 0,
+        last_poke_at: None,
         toast_seq: 0,
         mascot_seq: 0,
         hop_seq: 0,
         pending_confirm: PendingConfirm::None,
+        pending_import_json: None,
         selected_week_day: today_idx,
         goal_filter: 0,
         history_filter: 0,
@@ -836,21 +1210,29 @@ fn run_app(
         history_search: String::new(),
         deadline_modified: false,
         pin_buffer: String::new(),
+        portal_timer: slint::Timer::default(),
+        burst_timer: slint::Timer::default(),
+        celeb_timer: slint::Timer::default(),
     }));
 
     let ui = MainWindow::new()?;
+    #[cfg(target_os = "android")]
+    if let Ok(mut guard) = ANDROID_UI.lock() {
+        *guard = Some(ui.as_weak());
+    }
+
     sync_settings_drafts(&ui, &runtime.borrow().store.data);
     refresh_ui(&ui, &runtime.borrow());
     ui.set_is_locked(initial_locked);
     ui.set_pin_lock_error(initial_lockout_err.into());
 
-    if let Some(req_kbd) = on_request_keyboard {
+    if let Some(req_kbd) = platform.show_kbd {
         ui.global::<Theme>().on_request_soft_keyboard(move || {
             req_kbd();
         });
     }
 
-    if let Some(hide_kbd) = on_dismiss_keyboard {
+    if let Some(hide_kbd) = platform.hide_kbd {
         ui.global::<Theme>().on_dismiss_soft_keyboard(move || {
             hide_kbd();
         });
@@ -881,74 +1263,85 @@ fn run_app(
         let weak = ui.as_weak();
         ui.on_poke_mascot(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let next_mood = {
+            let (next_mood, burst_label) = {
                 let mut state = rt.borrow_mut();
                 state.poke_count = state.poke_count.saturating_add(1);
+                let now = Instant::now();
+                let in_combo = state
+                    .last_poke_at
+                    .is_some_and(|prev| now.duration_since(prev).as_millis() <= 1_800);
+                state.poke_combo = if in_combo {
+                    state.poke_combo.saturating_add(1)
+                } else {
+                    1
+                };
+                state.last_poke_at = Some(now);
+
                 let quote = mascot_speech_quote(&state.store.data, Local::now(), state.poke_count);
                 ui.set_mascot_quote(quote.into());
-                match state.poke_count % 3 {
-                    1 => 2, // love
-                    2 => 1, // excited
-                    _ => 3, // cozy sleepy
+                if state.poke_combo >= 3 {
+                    (4, "✨ Senang banget!")
+                } else {
+                    let mood = match state.poke_count % 3 {
+                        1 => 2, // love
+                        2 => 1, // excited
+                        _ => 3, // cozy sleepy
+                    };
+                    let label = match state.poke_count % 4 {
+                        1 => "♥",
+                        2 => "✨ Semangat!",
+                        3 => "♪ Nabung",
+                        _ => "★ Yay!",
+                    };
+                    (mood, label)
                 }
             };
             trigger_mascot_hop(&ui, &rt);
-            trigger_mascot_mood(&ui, &rt, next_mood, 2_000);
+            trigger_mascot_mood(&ui, &rt, next_mood, 2_100);
+            trigger_mascot_burst(&ui, &rt, burst_label);
         });
     }
 
-    // Dark Mode
+    // Dark Mode (with circular portal bloom)
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         ui.on_toggle_dark_mode(move || {
             let Some(ui) = weak.upgrade() else { return };
-            let enabled = {
-                let mut state = rt.borrow_mut();
-                let prev = state.store.data.dark_mode;
-                state.store.data.dark_mode = !prev;
-                if state.store.save().is_err() {
-                    state.store.data.dark_mode = prev;
-                    show_toast(&ui, &rt, "Mode tampilan belum tersimpan.", 2);
-                    return;
-                }
-                state.store.data.dark_mode
+            let (target_dark, palette) = {
+                let state = rt.borrow();
+                (!state.store.data.dark_mode, state.store.data.theme_index)
             };
-            refresh_ui(&ui, &rt.borrow());
-            show_toast(
-                &ui,
-                &rt,
-                if enabled { "Mode gelap aktif 🌙" } else { "Mode terang aktif ☀️" },
-                3,
-            );
+            let msg = if target_dark {
+                "Mode gelap aktif 🌙"
+            } else {
+                "Mode terang aktif ☀️"
+            };
+            trigger_theme_portal(&ui, &rt, target_dark, palette, msg, 3);
         });
     }
 
-    // Theme Palette
+    // Theme Palette (with circular portal bloom)
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         ui.on_select_theme(move |idx| {
             let Some(ui) = weak.upgrade() else { return };
             let chosen = (idx.clamp(0, 3)) as u8;
-            {
-                let mut state = rt.borrow_mut();
-                let prev = state.store.data.theme_index;
-                state.store.data.theme_index = chosen;
-                if state.store.save().is_err() {
-                    state.store.data.theme_index = prev;
-                    show_toast(&ui, &rt, "Tema belum tersimpan.", 2);
-                    return;
-                }
+            let (already, dark) = {
+                let state = rt.borrow();
+                (state.store.data.theme_index == chosen, state.store.data.dark_mode)
+            };
+            if already {
+                return;
             }
-            refresh_ui(&ui, &rt.borrow());
             let name = match chosen {
                 1 => "Tema Matcha aktif 🍵",
                 2 => "Tema Sakura aktif 🌸",
                 3 => "Tema Langit aktif ☁️",
                 _ => "Tema Mentari aktif 🌻",
             };
-            show_toast(&ui, &rt, name, 0);
+            trigger_theme_portal(&ui, &rt, dark, chosen, name, 0);
         });
     }
 
@@ -1242,6 +1635,7 @@ fn run_app(
             ui.set_goal_deadline_choice(0);
             ui.set_amount_preview("".into());
             ui.set_form_error("".into());
+            update_goal_simulation(&ui, &rt.borrow().store.data);
             ui.set_show_goal_dialog(true);
         });
     }
@@ -1269,14 +1663,19 @@ fn run_app(
             ui.set_goal_deadline_choice(choice_from_deadline(goal_clone.deadline_at, now_secs));
             ui.set_amount_preview(format_rupiah(goal_clone.target).into());
             ui.set_form_error("".into());
+            update_goal_simulation(&ui, &rt.borrow().store.data);
             ui.set_show_goal_dialog(true);
         });
     }
 
     {
         let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
         ui.on_goal_deadline_changed(move |_| {
             rt.borrow_mut().deadline_modified = true;
+            if let Some(ui) = weak.upgrade() {
+                update_goal_simulation(&ui, &rt.borrow().store.data);
+            }
         });
     }
 
@@ -2005,6 +2404,16 @@ fn run_app(
                     sync_settings_drafts(&ui, &rt.borrow().store.data);
                     refresh_ui(&ui, &rt.borrow());
                     show_toast(&ui, &rt, "Brankas Saku terbuka 🔓", 0);
+                    let pending_json = rt.borrow_mut().pending_import_json.take();
+                    if let Some(raw_json) = pending_json {
+                        ui.set_import_text(raw_json.into());
+                        ui.set_import_pin("".into());
+                        ui.set_import_needs_pin(false);
+                        ui.set_import_status_text("".into());
+                        ui.set_import_status_is_error(false);
+                        ui.set_show_import_export_dialog(true);
+                        handle_import_submit(&ui, &rt);
+                    }
                 }
                 Err(msg) => {
                     ui.set_pin_lock_error(msg.into());
@@ -2257,6 +2666,7 @@ fn run_app(
     }
 
     {
+        let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         ui.on_update_amount_preview(move |raw| {
             if let Some(ui) = weak.upgrade() {
@@ -2264,6 +2674,9 @@ fn run_app(
                     .map(format_rupiah)
                     .unwrap_or_default();
                 ui.set_amount_preview(preview.into());
+                if ui.get_show_goal_dialog() {
+                    update_goal_simulation(&ui, &rt.borrow().store.data);
+                }
             }
         });
     }
@@ -2372,6 +2785,359 @@ fn run_app(
         });
     }
 
+    // Tantangan Celengan Seru
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_select_challenge_mode(move |mode| {
+            let Some(ui) = weak.upgrade() else { return };
+            let m = mode.clamp(0, 2) as u8;
+            {
+                let mut state = rt.borrow_mut();
+                let snapshot = state.store.data.clone();
+                set_or_reset_challenge(&mut state.store.data, m, false);
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    return;
+                }
+            }
+            refresh_ui(&ui, &rt.borrow());
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_stamp_challenge(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let res = {
+                let mut state = rt.borrow_mut();
+                let Some(goal_id) = active_goal_id_at_index(&state.store.data, 0) else {
+                    drop(state);
+                    show_toast(&ui, &rt, "Buat minimal 1 target aktif dulu ya.", 2);
+                    return;
+                };
+                let wallet = state.store.data.default_wallet;
+                let snapshot = state.store.data.clone();
+                match stamp_challenge(&mut state.store.data, goal_id, wallet, now_seconds()) {
+                    Ok(ok) => {
+                        if state.store.save().is_err() {
+                            state.store.data = snapshot;
+                            drop(state);
+                            show_toast(&ui, &rt, "Gagal menyimpan progres tantangan.", 2);
+                            return;
+                        }
+                        ok
+                    }
+                    Err(err) => {
+                        state.store.data = snapshot;
+                        drop(state);
+                        show_toast(&ui, &rt, err, 2);
+                        return;
+                    }
+                }
+            };
+            let (outcome, amount, challenge_finished) = res;
+            refresh_ui(&ui, &rt.borrow());
+            show_deposit_outcome_toast(&ui, &rt, &outcome, amount);
+            if challenge_finished {
+                trigger_celebration(&ui, &rt);
+                show_toast(&ui, &rt, "Tantangan Celengan selesai 100%! 🏆✨", 1);
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_reset_challenge(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let mut state = rt.borrow_mut();
+                let mode = state.store.data.challenge.mode;
+                let snapshot = state.store.data.clone();
+                set_or_reset_challenge(&mut state.store.data, mode, true);
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    return;
+                }
+            }
+            refresh_ui(&ui, &rt.borrow());
+            show_toast(&ui, &rt, "Tantangan diulang dari Langkah #1 🌱", 3);
+        });
+    }
+
+    // Cross-Device Import & Export Hub
+    {
+        let weak = ui.as_weak();
+        ui.on_open_import_export_dialog(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_import_pin("".into());
+            ui.set_import_needs_pin(false);
+            ui.set_import_status_text("".into());
+            ui.set_import_status_is_error(false);
+            ui.set_show_import_export_dialog(true);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let export_doc = platform.export_doc.clone();
+        ui.on_export_json_document(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let state = rt.borrow();
+            match state.store.export_payload_string() {
+                Ok(payload) => {
+                    if let Some(ref handler) = export_doc {
+                        let name = format!("saku-backup-{}.json", now_seconds());
+                        drop(state);
+                        handler(&name, "application/json", &payload);
+                    } else {
+                        match state.store.export_backup(&state.export_dir) {
+                            Ok(saved) => {
+                                let name = saved
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("backup.json")
+                                    .to_owned();
+                                drop(state);
+                                refresh_ui(&ui, &rt.borrow());
+                                ui.set_import_status_is_error(false);
+                                ui.set_import_status_text(
+                                    format!("Cadangan JSON tersimpan: {name}").into(),
+                                );
+                            }
+                            Err(_) => {
+                                ui.set_import_status_is_error(true);
+                                ui.set_import_status_text("Gagal menulis file JSON cadangan.".into());
+                            }
+                        }
+                    }
+                }
+                Err(msg) => {
+                    ui.set_import_status_is_error(true);
+                    ui.set_import_status_text(msg.into());
+                }
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let export_doc = platform.export_doc.clone();
+        ui.on_export_csv_document(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let state = rt.borrow();
+            match state.store.export_csv_string() {
+                Ok(csv) => {
+                    if let Some(ref handler) = export_doc {
+                        let name = format!("saku-riwayat-{}.csv", now_seconds());
+                        drop(state);
+                        handler(&name, "text/csv", &csv);
+                    } else {
+                        match state.store.export_csv(&state.export_dir) {
+                            Ok(saved) => {
+                                let name = saved
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("transaksi.csv")
+                                    .to_owned();
+                                ui.set_import_status_is_error(false);
+                                ui.set_import_status_text(
+                                    format!("Laporan CSV tersimpan: {name}").into(),
+                                );
+                            }
+                            Err(_) => {
+                                ui.set_import_status_is_error(true);
+                                ui.set_import_status_text("Gagal menulis file CSV.".into());
+                            }
+                        }
+                    }
+                }
+                Err(msg) => {
+                    ui.set_import_status_is_error(true);
+                    ui.set_import_status_text(msg.into());
+                }
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let share_text = platform.share_text;
+        let copy_clip = platform.copy_clipboard;
+        ui.on_share_or_copy_backup(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let payload_res = rt.borrow().store.export_payload_string();
+            match payload_res {
+                Ok(payload) => {
+                    if let Some(ref copier) = copy_clip {
+                        copier(&payload);
+                    }
+                    if let Some(ref sharer) = share_text {
+                        sharer("Cadangan Tabungan Saku", &payload);
+                        ui.set_import_status_is_error(false);
+                        ui.set_import_status_text(
+                            "Kode cadangan disalin & siap dikirim lewat Share.".into(),
+                        );
+                    } else {
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            if desktop_copy_clipboard(&payload) {
+                                ui.set_import_status_is_error(false);
+                                ui.set_import_status_text(
+                                    "Kode JSON cadangan berhasil disalin ke papan klip.".into(),
+                                );
+                            } else {
+                                ui.set_import_status_is_error(true);
+                                ui.set_import_status_text(
+                                    "Gagal menyalin ke papan klip Windows.".into(),
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(msg) => {
+                    ui.set_import_status_is_error(true);
+                    ui.set_import_status_text(msg.into());
+                }
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let pick_doc = platform.pick_import_doc;
+        ui.on_pick_import_file(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(ref picker) = pick_doc {
+                picker();
+            } else {
+                let backups = Store::list_backups(&rt.borrow().export_dir);
+                if let Some(latest) = backups.first() {
+                    let path = rt.borrow().export_dir.join(&latest.filename);
+                    match std::fs::read_to_string(&path) {
+                        Ok(raw) => {
+                            ui.set_import_text(raw.into());
+                            ui.set_import_status_is_error(false);
+                            ui.set_import_status_text(
+                                format!(
+                                    "Memuat {} — ketuk \"Pulihkan Data\" untuk mengimpor.",
+                                    latest.filename
+                                )
+                                .into(),
+                            );
+                        }
+                        Err(_) => {
+                            ui.set_import_status_is_error(true);
+                            ui.set_import_status_text("Gagal membaca file cadangan lokal.".into());
+                        }
+                    }
+                } else {
+                    ui.set_import_status_is_error(true);
+                    ui.set_import_status_text(
+                        "Belum ada file cadangan di folder Saku Backups. Tempel teks JSON langsung saja."
+                            .into(),
+                    );
+                }
+            }
+        });
+    }
+
+    {
+        #[cfg(not(target_os = "android"))]
+        let weak = ui.as_weak();
+        let req_clip = platform.request_clipboard;
+        ui.on_paste_import_clipboard(move || {
+            if let Some(ref requester) = req_clip {
+                requester();
+            } else {
+                #[cfg(not(target_os = "android"))]
+                if let Some(ui) = weak.upgrade() {
+                    match desktop_read_clipboard() {
+                        Some(text) => {
+                            ui.set_import_text(text.into());
+                            ui.set_import_status_is_error(false);
+                            ui.set_import_status_text(
+                                "Teks ditempel. Ketuk \"Pulihkan Data\" untuk melanjutkan.".into(),
+                            );
+                        }
+                        None => {
+                            ui.set_import_status_is_error(true);
+                            ui.set_import_status_text("Papan klip masih kosong.".into());
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_submit_import_payload(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            handle_import_submit(&ui, &rt);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_android_import_received(move |raw_json| {
+            let Some(ui) = weak.upgrade() else { return };
+            let json = raw_json.to_string();
+            if ui.get_is_locked() {
+                rt.borrow_mut().pending_import_json = Some(json);
+                show_toast(&ui, &rt, "Buka kunci PIN dulu untuk melanjutkan impor.", 2);
+                return;
+            }
+            ui.set_import_text(json.into());
+            ui.set_import_pin("".into());
+            ui.set_import_needs_pin(false);
+            ui.set_import_status_text("".into());
+            ui.set_import_status_is_error(false);
+            ui.set_show_import_export_dialog(true);
+            handle_import_submit(&ui, &rt);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_android_document_status(move |ok, msg| {
+            let Some(ui) = weak.upgrade() else { return };
+            let msg_str = msg.to_string();
+            ui.set_import_status_is_error(!ok);
+            ui.set_import_status_text(msg_str.clone().into());
+            show_toast(&ui, &rt, &msg_str, if ok { 0 } else { 2 });
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_android_clipboard_received(move |text| {
+            let Some(ui) = weak.upgrade() else { return };
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                ui.set_import_status_is_error(true);
+                ui.set_import_status_text("Papan klip kosong atau bukan teks.".into());
+                return;
+            }
+            ui.set_import_text(trimmed.into());
+            ui.set_import_status_is_error(false);
+            ui.set_import_status_text(
+                "Cadangan ditempel. Ketuk \"Pulihkan Data\" untuk melanjutkan.".into(),
+            );
+            show_toast(&ui, &rt, "Teks cadangan berhasil ditempel ✨", 3);
+        });
+    }
+
     let weak = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::from_millis(40), move || {
         if let Some(ui) = weak.upgrade() {
@@ -2402,6 +3168,15 @@ fn run_app(
                 "save" => ui.invoke_open_save_dialog(0),
                 "transfer" => ui.invoke_open_transfer_dialog(),
                 "goal" => ui.invoke_open_create_goal_dialog(),
+                "import" => ui.invoke_open_import_export_dialog(),
+                "portal" => {
+                    ui.set_portal_bg(slint::Color::from_rgb_u8(0x16, 0x1c, 0x17));
+                    ui.set_portal_ring(slint::Color::from_rgb_u8(0x9c, 0xc9, 0x7f));
+                    ui.set_portal_to_dark(true);
+                    ui.set_portal_expand(0.28);
+                    ui.set_portal_opacity(1.0);
+                    ui.set_portal_active(true);
+                }
                 _ => {}
             }
         }
@@ -2413,7 +3188,7 @@ fn run_app(
 
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
-    if let Err(error) = run_app(storage_path(), backup_dir(), None, None, None) {
+    if let Err(error) = run_app(storage_path(), backup_dir(), None, PlatformOps::default()) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }
@@ -2436,6 +3211,196 @@ fn call_android_activity_void(app: &slint::android::AndroidApp, method_name: &jn
         }
         Ok(())
     });
+}
+
+#[cfg(target_os = "android")]
+fn call_android_activity_str1(
+    app: &slint::android::AndroidApp,
+    method_name: &jni::strings::JNIStr,
+    arg1: &str,
+) {
+    use jni::objects::{JObject, JValue};
+    use jni::{JavaVM, jni_sig};
+
+    let Ok(jvm) = JavaVM::singleton() else {
+        return;
+    };
+    let _ = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity_ptr = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<jni::refs::Global<JObject>>(&activity_ptr)? };
+        let j1 = env.new_string(arg1)?;
+        let _ = env.call_method(
+            activity.as_ref(),
+            method_name,
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(j1.as_ref())],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        Ok(())
+    });
+}
+
+#[cfg(target_os = "android")]
+fn call_android_activity_str2(
+    app: &slint::android::AndroidApp,
+    method_name: &jni::strings::JNIStr,
+    arg1: &str,
+    arg2: &str,
+) {
+    use jni::objects::{JObject, JValue};
+    use jni::{JavaVM, jni_sig};
+
+    let Ok(jvm) = JavaVM::singleton() else {
+        return;
+    };
+    let _ = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity_ptr = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<jni::refs::Global<JObject>>(&activity_ptr)? };
+        let j1 = env.new_string(arg1)?;
+        let j2 = env.new_string(arg2)?;
+        let _ = env.call_method(
+            activity.as_ref(),
+            method_name,
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(j1.as_ref()), JValue::Object(j2.as_ref())],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        Ok(())
+    });
+}
+
+#[cfg(target_os = "android")]
+fn call_android_activity_str3(
+    app: &slint::android::AndroidApp,
+    method_name: &jni::strings::JNIStr,
+    arg1: &str,
+    arg2: &str,
+    arg3: &str,
+) {
+    use jni::objects::{JObject, JValue};
+    use jni::{JavaVM, jni_sig};
+
+    let Ok(jvm) = JavaVM::singleton() else {
+        return;
+    };
+    let _ = jvm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity_ptr = app.activity_as_ptr().cast();
+        let activity = unsafe { env.as_cast_raw::<jni::refs::Global<JObject>>(&activity_ptr)? };
+        let j1 = env.new_string(arg1)?;
+        let j2 = env.new_string(arg2)?;
+        let j3 = env.new_string(arg3)?;
+        let _ = env.call_method(
+            activity.as_ref(),
+            method_name,
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                JValue::Object(j1.as_ref()),
+                JValue::Object(j2.as_ref()),
+                JValue::Object(j3.as_ref()),
+            ],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        Ok(())
+    });
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnKeyboardHidden<'local>(
+    _env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+) {
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let _ = weak.upgrade_in_event_loop(|ui| {
+            ui.invoke_system_keyboard_hidden();
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnImportJson<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    json: jni::objects::JString<'local>,
+) {
+    let text = env
+        .with_env(|env| -> jni::errors::Result<String> {
+            if json.is_null() {
+                Ok(String::new())
+            } else {
+                json.try_to_string(env)
+            }
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    if !text.is_empty()
+        && let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_import_received(text.into());
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnDocumentStatus<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    success: jni::sys::jboolean,
+    message: jni::objects::JString<'local>,
+) {
+    let text = env
+        .with_env(|env| -> jni::errors::Result<String> {
+            if message.is_null() {
+                Ok(String::new())
+            } else {
+                message.try_to_string(env)
+            }
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    let ok = success;
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_document_status(ok, text.into());
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnClipboardText<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    text: jni::objects::JString<'local>,
+) {
+    let clip = env
+        .with_env(|env| -> jni::errors::Result<String> {
+            if text.is_null() {
+                Ok(String::new())
+            } else {
+                text.try_to_string(env)
+            }
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_clipboard_received(clip.into());
+        });
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -2462,17 +3427,35 @@ fn android_main(app: slint::android::AndroidApp) {
     let export_dir = data_dir.join("backups");
     let app_show_kbd = app.clone();
     let app_hide_kbd = app.clone();
-    if let Err(error) = run_app(
-        data_path,
-        export_dir,
-        Some(bg_hook),
-        Some(Box::new(move || {
+    let app_export = app.clone();
+    let app_pick = app.clone();
+    let app_share = app.clone();
+    let app_copy = app.clone();
+    let app_paste = app.clone();
+    let platform = PlatformOps {
+        show_kbd: Some(Box::new(move || {
             call_android_activity_void(&app_show_kbd, jni::jni_str!("requestShowKeyboard"))
         })),
-        Some(Box::new(move || {
+        hide_kbd: Some(Box::new(move || {
             call_android_activity_void(&app_hide_kbd, jni::jni_str!("requestHideKeyboard"))
         })),
-    ) {
+        export_doc: Some(Rc::new(move |name, mime, content| {
+            call_android_activity_str3(&app_export, jni::jni_str!("exportDocument"), name, mime, content)
+        })),
+        pick_import_doc: Some(Box::new(move || {
+            call_android_activity_void(&app_pick, jni::jni_str!("pickImportDocument"))
+        })),
+        share_text: Some(Box::new(move |title, content| {
+            call_android_activity_str2(&app_share, jni::jni_str!("shareText"), title, content)
+        })),
+        copy_clipboard: Some(Box::new(move |content| {
+            call_android_activity_str1(&app_copy, jni::jni_str!("copyToClipboard"), content)
+        })),
+        request_clipboard: Some(Box::new(move || {
+            call_android_activity_void(&app_paste, jni::jni_str!("requestClipboardPaste"))
+        })),
+    };
+    if let Err(error) = run_app(data_path, export_dir, Some(bg_hook), platform) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }

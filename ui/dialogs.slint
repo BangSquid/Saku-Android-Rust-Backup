@@ -447,6 +447,16 @@ export component DepositDialog inherits ModalBackdrop {
                     placeholder: "Contoh: Uang jajan tersisa";
                     accepted => { root.submit(); }
                 }
+                HorizontalLayout {
+                    spacing: 5px;
+                    for tag in ["Sisa Jajan", "Gajian", "Bonus", "Celengan"]: SakuChip {
+                        horizontal-stretch: 1;
+                        font_size: 9px;
+                        label: tag;
+                        selected: root.note_text == tag;
+                        clicked => { root.note_text = tag; }
+                    }
+                }
             }
 
             if (root.error_text != ""): Text {
@@ -566,6 +576,16 @@ export component WithdrawDialog inherits ModalBackdrop {
                         if (!root.selected_is_locked) {
                             root.submit();
                         }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    for wtag in ["Kebutuhan", "Darurat", "Impian", "Lainnya"]: SakuChip {
+                        horizontal-stretch: 1;
+                        font_size: 9px;
+                        label: wtag;
+                        selected: root.note_text == wtag;
+                        clicked => { root.note_text = wtag; }
                     }
                 }
             }
@@ -720,6 +740,7 @@ export component GoalFormDialog inherits ModalBackdrop {
     in-out property <int> accent_index: 0;
     in-out property <int> deadline_choice: 0;
     in property <string> target_preview: "";
+    in property <string> simulation_text: "";
     in property <string> error_text: "";
     callback target_edited(string);
     callback deadline_changed(int);
@@ -843,6 +864,35 @@ export component GoalFormDialog inherits ModalBackdrop {
                     SakuChip { horizontal-stretch: 1; font_size: 10px; label: "90 hr"; selected: root.deadline_choice == 2; clicked => { root.deadline_choice = 2; root.deadline_changed(2); } }
                     SakuChip { horizontal-stretch: 1; font_size: 10px; label: "6 bln"; selected: root.deadline_choice == 3; clicked => { root.deadline_choice = 3; root.deadline_changed(3); } }
                     SakuChip { horizontal-stretch: 1; font_size: 10px; label: "1 thn"; selected: root.deadline_choice == 4; clicked => { root.deadline_choice = 4; root.deadline_changed(4); } }
+                }
+            }
+
+            if (root.simulation_text != ""): Rectangle {
+                height: 36px;
+                border-radius: 12px;
+                background: Theme.surface_warm;
+                border-width: 1px;
+                border-color: Theme.border;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("assets/badge-sprout.svg");
+                        image-fit: contain;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.simulation_text;
+                        color: Theme.accent;
+                        font-size: 10px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
 
@@ -1279,6 +1329,199 @@ export component ConfirmDialog inherits ModalBackdrop {
                 shadow_color: root.is_destructive ? Theme.expense_text : Theme.primary_btn_shadow;
                 text_color: root.is_destructive ? Theme.expense_text : Theme.primary_btn_text;
                 clicked => { root.confirm(); }
+            }
+        }
+    }
+}
+
+export component ImportExportDialog inherits ModalBackdrop {
+    in property <bool> has_pin: false;
+    in-out property <string> import_text: "";
+    in-out property <string> import_pin: "";
+    in property <bool> needs_backup_pin: false;
+    in property <string> status_text: "";
+    in property <bool> status_is_error: false;
+    callback export_json_file();
+    callback share_or_copy_backup();
+    callback export_csv_file();
+    callback pick_import_file();
+    callback paste_clipboard();
+    callback submit_import();
+
+    ScrollView {
+        height: min(content.preferred-height, max(200px, root.height - root.top_inset - root.bottom_inset - 36px));
+        width: 100%;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            ModalHeader {
+                title: "Ekspor & Impor Data";
+                subtitle: "Pindahkan atau cadangkan seluruh tabungan antar HP tanpa akun";
+                close => { root.close(); }
+            }
+
+            // Export card
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.surface_warm;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 13px;
+                    spacing: 9px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image {
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            source: @image-url("assets/ui-download.svg");
+                            colorize: Theme.accent;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Ekspor / Pindah Perangkat";
+                            color: Theme.text_primary;
+                            font-size: 13px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.has_pin
+                            ? "Brankas terkunci PIN: file JSON otomatis terenkripsi ChaCha20-Poly1305 agar aman disimpan atau dikirim ke HP baru."
+                            : "Semua target, riwayat, rencana rutin, dan tantangan diekspor sebagai file JSON portabel.";
+                        color: Theme.text_muted;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        SakuButton {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            font_size: 11px;
+                            label: "Simpan .JSON";
+                            has_icon: true;
+                            icon: @image-url("assets/ui-download.svg");
+                            clicked => { root.export_json_file(); }
+                        }
+                        SakuButton {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            font_size: 11px;
+                            label: "Bagikan / Salin";
+                            bg: Theme.transfer_bg;
+                            bg_pressed: Theme.border;
+                            shadow_color: Theme.transfer_text;
+                            text_color: Theme.transfer_text;
+                            clicked => { root.share_or_copy_backup(); }
+                        }
+                    }
+                    SakuButton {
+                        width: 100%;
+                        height: 34px;
+                        font_size: 10px;
+                        label: "Ekspor Laporan Excel (.CSV)";
+                        has_icon: true;
+                        icon: @image-url("assets/ui-download.svg");
+                        bg: Theme.income_bg;
+                        bg_pressed: Theme.border;
+                        shadow_color: Theme.income_text;
+                        text_color: Theme.income_text;
+                        clicked => { root.export_csv_file(); }
+                    }
+                }
+            }
+
+            // Import card
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 13px;
+                    spacing: 9px;
+                    Text {
+                        text: "Impor dari HP Lama / File Backup";
+                        color: Theme.text_primary;
+                        font-size: 13px;
+                        font-weight: 800;
+                    }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        SakuButton {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            font_size: 11px;
+                            label: "Pilih File .JSON";
+                            bg: Theme.surface_soft;
+                            bg_pressed: Theme.surface_warm;
+                            shadow_color: Theme.shadow_card;
+                            text_color: Theme.text_primary;
+                            clicked => { root.pick_import_file(); }
+                        }
+                        SakuButton {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            font_size: 11px;
+                            label: "Tempel Clipboard";
+                            bg: Theme.surface_soft;
+                            bg_pressed: Theme.surface_warm;
+                            shadow_color: Theme.shadow_card;
+                            text_color: Theme.text_primary;
+                            clicked => { root.paste_clipboard(); }
+                        }
+                    }
+                    SakuInput {
+                        value <=> root.import_text;
+                        placeholder: "Atau tempel teks JSON backup di sini...";
+                        accepted => { Theme.dismiss_soft_keyboard(); }
+                    }
+                    if (root.needs_backup_pin): Rectangle {
+                        border-radius: 14px;
+                        background: Theme.surface_warm;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            Text {
+                                text: "Backup ini terenkripsi PIN 🔐. Masukkan PIN lama saat backup dibuat:";
+                                color: Theme.accent;
+                                font-size: 10px;
+                                font-weight: 800;
+                                wrap: word-wrap;
+                            }
+                            SakuInput {
+                                value <=> root.import_pin;
+                                placeholder: "PIN backup (4–6 digit)";
+                                numeric: true;
+                                secret: true;
+                                accepted => { root.submit_import(); }
+                            }
+                        }
+                    }
+                    if (root.status_text != ""): Text {
+                        text: root.status_text;
+                        color: root.status_is_error ? Theme.expense_text : Theme.income_text;
+                        font-size: 10px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    SakuButton {
+                        width: 100%;
+                        height: 40px;
+                        font_size: 12px;
+                        label: "Pulihkan Tabungan Sekarang";
+                        has_icon: true;
+                        icon: @image-url("assets/ui-restore.svg");
+                        enabled: root.import_text != "";
+                        clicked => { root.submit_import(); }
+                    }
+                }
             }
         }
     }

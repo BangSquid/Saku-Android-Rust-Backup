@@ -1,32 +1,112 @@
 package app.saku.simpel;
 
 import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Rect;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 public class SakuActivity extends NativeActivity {
+    private static final int REQ_EXPORT_DOC = 9001;
+    private static final int REQ_IMPORT_DOC = 9002;
+    private static final int MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
     private View mInputView;
     private Runnable mShowImeRunnable;
     private Runnable mRetryImeRunnable;
     private volatile boolean mWantKeyboard = false;
+    private volatile long mLastShowRequestMs = 0L;
+    private boolean mLastImeVisible = false;
+    private ViewTreeObserver.OnGlobalLayoutListener mImeLayoutListener;
+
+    private byte[] mPendingExportBytes;
+    private String mPendingExportName = "saku-backup.json";
+
+    private static native void nativeOnKeyboardHidden();
+    private static native void nativeOnImportJson(String jsonContent);
+    private static native void nativeOnDocumentStatus(boolean success, String message);
+    private static native void nativeOnClipboardText(String text);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Set FLAG_SECURE before NativeActivity takes the window surface.
+        // Set FLAG_SECURE and prevent Android surface resize tearing during IME open/close.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        } else {
+            getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        }
         super.onCreate(savedInstanceState);
+        attachImeVisibilityWatcher();
+    }
+
+    private void attachImeVisibilityWatcher() {
+        View decor = getWindow().getDecorView();
+        if (decor == null || mImeLayoutListener != null) {
+            return;
+        }
+        mImeLayoutListener = () -> {
+            boolean imeVisible = isImeCurrentlyVisible(decor);
+            if (mLastImeVisible && !imeVisible) {
+                mLastImeVisible = false;
+                if (SystemClock.uptimeMillis() - mLastShowRequestMs > 380L) {
+                    mWantKeyboard = false;
+                    if (mInputView != null) {
+                        cancelShowIme(mInputView);
+                        mInputView.clearFocus();
+                    }
+                    try {
+                        nativeOnKeyboardHidden();
+                    } catch (UnsatisfiedLinkError ignored) {
+                    }
+                }
+            } else if (imeVisible) {
+                mLastImeVisible = true;
+            }
+        };
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(mImeLayoutListener);
+    }
+
+    private boolean isImeCurrentlyVisible(View v) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsets insets = v.getRootWindowInsets();
+            if (insets != null) {
+                return insets.isVisible(WindowInsets.Type.ime());
+            }
+        }
+        Rect visibleFrame = new Rect();
+        v.getWindowVisibleDisplayFrame(visibleFrame);
+        int decorH = v.getHeight();
+        return decorH > 0 && (decorH - visibleFrame.height()) > (decorH * 0.18f);
     }
 
     @Override
     public void addContentView(View view, ViewGroup.LayoutParams params) {
         super.addContentView(view, params);
+        attachImeVisibilityWatcher();
         if (view != null && view.onCheckIsTextEditor()) {
             mInputView = view;
             view.setFocusable(true);
@@ -34,7 +114,7 @@ public class SakuActivity extends NativeActivity {
             view.setOnFocusChangeListener((v, hasFocus) -> {
                 if (hasFocus && mWantKeyboard) {
                     scheduleShowIme(v);
-                } else {
+                } else if (!hasFocus) {
                     cancelShowIme(v);
                 }
             });
@@ -58,14 +138,27 @@ public class SakuActivity extends NativeActivity {
     @Override
     protected void onPause() {
         mWantKeyboard = false;
+        mLastImeVisible = false;
         if (mInputView != null) {
             cancelShowIme(mInputView);
         }
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decor != null && mImeLayoutListener != null) {
+            decor.getViewTreeObserver().removeOnGlobalLayoutListener(mImeLayoutListener);
+            mImeLayoutListener = null;
+        }
+        clearPendingExportBytes();
+        super.onDestroy();
+    }
+
     public void requestShowKeyboard() {
         mWantKeyboard = true;
+        mLastShowRequestMs = SystemClock.uptimeMillis();
         runOnUiThread(() -> {
             View v = mInputView;
             if (v == null) {
@@ -120,14 +213,16 @@ public class SakuActivity extends NativeActivity {
         cancelShowIme(v);
         mShowImeRunnable = () -> showImeNow(v, false);
         mRetryImeRunnable = () -> showImeNow(v, true);
-        // Post to next UI looper turn so ViewRootImpl's MSG_CHECK_FOCUS finishes serving v.
         v.post(mShowImeRunnable);
-        v.postDelayed(mRetryImeRunnable, 120);
+        v.postDelayed(mRetryImeRunnable, 65);
     }
 
     private void showImeNow(View v, boolean isRetry) {
-        if (!mWantKeyboard || !v.hasFocus() || !hasWindowFocus()) {
+        if (!mWantKeyboard || !hasWindowFocus()) {
             return;
+        }
+        if (!v.hasFocus()) {
+            v.requestFocus();
         }
         if (isRetry && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsets rootInsets = v.getRootWindowInsets();
@@ -137,12 +232,12 @@ public class SakuActivity extends NativeActivity {
         }
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
-            if (isRetry || !imm.isActive(v)) {
+            if (!imm.isActive(v)) {
                 imm.restartInput(v);
             }
-            boolean shown = imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
+            boolean shown = imm.showSoftInput(v, 0);
             if (!shown) {
-                imm.showSoftInput(v, 0);
+                imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -152,6 +247,191 @@ public class SakuActivity extends NativeActivity {
             }
             if (controller != null) {
                 controller.show(WindowInsets.Type.ime());
+            }
+        }
+    }
+
+    private void clearPendingExportBytes() {
+        if (mPendingExportBytes != null) {
+            Arrays.fill(mPendingExportBytes, (byte) 0);
+            mPendingExportBytes = null;
+        }
+    }
+
+    public void exportDocument(String fileName, String mimeType, String content) {
+        runOnUiThread(() -> {
+            clearPendingExportBytes();
+            mPendingExportBytes = content != null
+                    ? content.getBytes(StandardCharsets.UTF_8)
+                    : new byte[0];
+            mPendingExportName = (fileName != null && !fileName.isEmpty())
+                    ? fileName
+                    : "saku-backup.json";
+            try {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType((mimeType != null && !mimeType.isEmpty()) ? mimeType : "application/json");
+                intent.putExtra(Intent.EXTRA_TITLE, mPendingExportName);
+                startActivityForResult(intent, REQ_EXPORT_DOC);
+            } catch (Exception e) {
+                clearPendingExportBytes();
+                safeDocumentStatus(false, "Pemilih file penyimpanan tidak tersedia di perangkat ini.");
+            }
+        });
+    }
+
+    public void pickImportDocument() {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                        "application/json",
+                        "text/plain",
+                        "application/octet-stream"
+                });
+                startActivityForResult(intent, REQ_IMPORT_DOC);
+            } catch (Exception e) {
+                safeDocumentStatus(false, "Tidak dapat membuka pemilih file.");
+            }
+        });
+    }
+
+    public void shareText(String title, String content) {
+        runOnUiThread(() -> {
+            try {
+                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                sendIntent.setType("text/plain");
+                sendIntent.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "Backup Saku");
+                sendIntent.putExtra(Intent.EXTRA_TEXT, content != null ? content : "");
+                startActivity(Intent.createChooser(sendIntent, title != null ? title : "Bagikan Backup Saku"));
+            } catch (Exception e) {
+                safeDocumentStatus(false, "Aplikasi berbagi tidak ditemukan di perangkat ini.");
+            }
+        });
+    }
+
+    public void copyToClipboard(String text) {
+        runOnUiThread(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Saku Backup", text != null ? text : ""));
+                    safeDocumentStatus(true, "Data disalin ke clipboard 📋");
+                } else {
+                    safeDocumentStatus(false, "Clipboard tidak tersedia.");
+                }
+            } catch (Exception e) {
+                safeDocumentStatus(false, "Gagal menyalin ke clipboard.");
+            }
+        });
+    }
+
+    public void requestClipboardPaste() {
+        runOnUiThread(() -> {
+            String clipText = "";
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence seq = clip.getItemAt(0).coerceToText(this);
+                        if (seq != null) {
+                            clipText = seq.toString();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                nativeOnClipboardText(clipText);
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+        });
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return mPendingExportName;
+    }
+
+    private void safeDocumentStatus(boolean ok, String msg) {
+        try {
+            nativeOnDocumentStatus(ok, msg);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT_DOC) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                clearPendingExportBytes();
+                return;
+            }
+            Uri uri = data.getData();
+            byte[] payload = mPendingExportBytes;
+            mPendingExportBytes = null;
+            if (payload == null) {
+                return;
+            }
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) {
+                    safeDocumentStatus(false, "Gagal membuka file tujuan untuk menulis.");
+                    return;
+                }
+                out.write(payload);
+                out.flush();
+                String name = queryDisplayName(uri);
+                safeDocumentStatus(true, "File berhasil disimpan: " + name);
+            } catch (Exception e) {
+                safeDocumentStatus(false, "Gagal menyimpan file ke penyimpanan perangkat.");
+            } finally {
+                Arrays.fill(payload, (byte) 0);
+            }
+        } else if (requestCode == REQ_IMPORT_DOC) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                return;
+            }
+            Uri uri = data.getData();
+            byte[] buf = new byte[16384];
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    safeDocumentStatus(false, "Gagal membuka file yang dipilih.");
+                    return;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                int total = 0;
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    total += read;
+                    if (total > MAX_IMPORT_BYTES) {
+                        safeDocumentStatus(false, "Ukuran file backup melebihi batas 5 MB.");
+                        return;
+                    }
+                    baos.write(buf, 0, read);
+                }
+                byte[] raw = baos.toByteArray();
+                String text = new String(raw, StandardCharsets.UTF_8);
+                Arrays.fill(raw, (byte) 0);
+                try {
+                    nativeOnImportJson(text);
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            } catch (Exception e) {
+                safeDocumentStatus(false, "Gagal membaca file backup dari penyimpanan.");
+            } finally {
+                Arrays.fill(buf, (byte) 0);
             }
         }
     }

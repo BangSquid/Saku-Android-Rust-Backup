@@ -1,12 +1,25 @@
-# Saku — teman nabung (v0.5.0)
+# Saku — teman nabung (v0.6.0)
 
 Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
 
 ## Unduh APK Android
 
-- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.5.0-android.apk`, Android 8.0+ / `arm64-v8a`) di halaman Releases: https://github.com/BangSquid/saku-teman-nabung/releases/latest
+- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.6.0-android.apk`, Android 8.0+ / `arm64-v8a`).
 
-## Fitur Saku 0.5.0
+## Pembaruan Utama v0.6.0
+
+- **Keyboard Virtual Bebas Stutter & Instan Muncul Kembali**:
+  - Menggunakan `SOFT_INPUT_ADJUST_NOTHING` dengan sinkronisasi *WindowInsets* + pembersih fokus native JNI (`nativeOnKeyboardHidden`) sehingga layar tidak terbelah saat mengetik dan keyboard langsung terbuka saat mengetuk kolom lagi setelah ditutup.
+- **Transisi Portal Lingkaran Tema & Animasi Kawaii Interaktif**:
+  - Peralihan Mode Terang/Gelap dan palet warna kini membuka portal lingkaran mulus dari tengah layar.
+  - Maskot Saku dilengkapi pantulan jelly (*squash & stretch*), partikel ledakan radial + pil reaksi melayang, kombo ekspresi ke-5 `^ ◡ ^`, serta efek selebrasi konfeti saat target tercapai atau naik level.
+- **Impor & Ekspor Lintas Perangkat (Tanpa Login/Akun)**:
+  - Ekspor/Impor file `.json` melalui Android Storage Access Framework, tombol *Share Sheet*, dan Salin/Tempel papan klip.
+  - Mendukung dekripsi `VaultEnvelope` lintas perangkat memakai PIN perangkat asal tanpa mengubah PIN aktif perangkat baru.
+- **Fitur Nabung Baru**:
+  - **Tantangan Celengan Seru** (mode *7 Hari Bertahap*, *14 Hari Koin Rutin*, dan *30 Hari Disiplin* + tombol 1-tap cap langkah), **Simulasi Target Pintar**, **Proyeksi Laju Nabung 30 Hari**, dan **Chip Catatan Cepat**.
+
+## Fitur Lengkap Saku 0.6.0
 
 - **Maskot Interaktif 60 FPS, Transisi Halus & Mode Performa 3-Tingkat**:
   - Pilihan **Hemat** (ramah perangkat low-end, nol animasi idle), **Ringan** (animasi inti halus), dan **Penuh** (animasi 60 FPS penuh dengan kilau shimmer, kunang-kunang ambient, dan awan 2.5D).
@@ -54,8 +67,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.5.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.6.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.5.0-android.apk
+adb install -r dist\Saku-v0.6.0-android.apk
 ```

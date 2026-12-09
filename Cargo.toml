@@ -1,6 +1,6 @@
 [package]
 name = "saku"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "A small, offline-first savings tracker for Android, written in Rust and Slint."
 license = "MIT"
@@ -54,7 +54,7 @@ label = "Saku — Teman Nabung"
 config_changes = "orientation|keyboardHidden|screenSize"
 orientation = "portrait"
 exported = true
-window_soft_input_mode = "adjustResize"
+window_soft_input_mode = "adjustNothing"
 
 [[package.metadata.android.application.activity.meta_data]]
 name = "android.app.lib_name"

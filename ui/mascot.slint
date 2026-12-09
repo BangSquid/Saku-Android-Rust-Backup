@@ -2,10 +2,12 @@ import { Theme } from "theme.slint";
 
 export component SakuMascot inherits Rectangle {
     in property <int> level: 1;
-    in property <int> mood: 0; // 0: happy idle, 1: excited, 2: love, 3: sleepy
+    in property <int> mood: 0; // 0: happy idle, 1: excited, 2: love, 3: sleepy, 4: super happy ^ ◡ ^
     in property <bool> levelup: false;
     in property <bool> poke_hop: false;
     in property <bool> active: true;
+    in property <float> burst_t: 0.0; // discrete 0.0 -> 1.0 reaction burst
+    in property <string> burst_label: "♥";
     callback poked();
 
     width: 146px;
@@ -37,19 +39,24 @@ export component SakuMascot inherits Rectangle {
     private property <float> bounce_wave: root.anim_on ? abs(sin(180deg * root.t_hop)) : 0.0;
     private property <length> idle_y: root.mood == 3
         ? (root.anim_on ? sin(360deg * root.t_sway) * 2.2px : 0px)
-        : (root.mood == 1 || root.levelup)
-            ? (-bounce_wave * 8.5px)
-            : (-bounce_wave * 5.2px);
-    private property <length> sway_x: root.anim_on ? (sin(360deg * root.t_sway) * (root.mood == 3 ? 1.5px : 3.2px)) : 0px;
+        : (root.mood == 4)
+            ? (-bounce_wave * 9.5px)
+            : (root.mood == 1 || root.levelup)
+                ? (-bounce_wave * 8.5px)
+                : (-bounce_wave * 5.2px);
+    private property <length> sway_x: root.anim_on ? (sin(360deg * root.t_sway) * (root.mood == 3 ? 1.5px : root.mood == 4 ? 4.2px : 3.2px)) : 0px;
     private property <length> secondary_y: root.anim_on ? (sin(360deg * root.t_hop - 55deg) * 2.6px) : 0px;
     private property <length> secondary_sway: root.anim_on ? (sin(360deg * root.t_sway - 40deg) * 1.8px) : 0px;
     private property <float> step_wave: root.anim_on ? sin(360deg * root.t_hop) : 0.0;
     private property <angle> orbit_angle: 360deg * root.t_orbit;
 
     private property <bool> is_blinking: root.anim_on && root.t_blink > 0.945;
-    private property <bool> is_waving: (root.mood == 1 || root.levelup) || (root.mood == 0 && root.anim_on && root.t_hello > 0.72);
-    private property <bool> left_arm_up: root.mood == 1 || root.levelup;
+    private property <bool> is_waving: (root.mood == 1 || root.mood == 4 || root.levelup) || (root.mood == 0 && root.anim_on && root.t_hello > 0.72);
+    private property <bool> left_arm_up: root.mood == 1 || root.mood == 4 || root.levelup;
     private property <length> look_x: root.anim_on ? (sin(360deg * root.t_look) * 2.2px) : 0px;
+
+    private property <bool> burst_active: root.burst_t > 0.01 && root.burst_t < 0.99;
+    private property <length> squish: root.burst_active ? (sin(360deg * root.burst_t) * 5px) : 0px;
 
     private property <length> body_cx: 73px + root.sway_x;
     private property <length> body_cy: 84px + root.idle_y + root.impulse_y;
@@ -143,12 +150,12 @@ export component SakuMascot inherits Rectangle {
         image-fit: contain;
     }
 
-    // 5. Plump Golden Coin Body (fixed 78x78 for crisp cached SVG)
+    // 5. Plump Golden Coin Body (with discrete jelly squash-and-stretch on poke/deposit)
     Image {
-        width: 78px;
-        height: 78px;
-        x: root.body_cx - 39px;
-        y: root.body_cy - 39px;
+        width: 78px + root.squish;
+        height: 78px - root.squish * 0.8;
+        x: root.body_cx - self.width / 2;
+        y: root.body_cy - self.height / 2;
         source: @image-url("assets/mascot-body.svg");
         image-fit: contain;
     }
@@ -166,22 +173,22 @@ export component SakuMascot inherits Rectangle {
     // 7. Living Animated Face
     // Rosy Blush Cheeks
     Rectangle {
-        width: 12px;
-        height: 7px;
+        width: root.mood == 4 ? 14px : 12px;
+        height: root.mood == 4 ? 8px : 7px;
         x: root.body_cx - 26px + root.look_x * 0.4;
         y: root.body_cy + 5px;
-        border-radius: 3.5px;
-        background: root.mood == 2 ? #ff7b93 : #e99578;
-        opacity: root.mood == 2 ? 0.85 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
+        border-radius: 4px;
+        background: (root.mood == 2 || root.mood == 4) ? #ff7b93 : #e99578;
+        opacity: (root.mood == 2 || root.mood == 4) ? 0.9 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
     }
     Rectangle {
-        width: 12px;
-        height: 7px;
+        width: root.mood == 4 ? 14px : 12px;
+        height: root.mood == 4 ? 8px : 7px;
         x: root.body_cx + 14px + root.look_x * 0.4;
         y: root.body_cy + 5px;
-        border-radius: 3.5px;
-        background: root.mood == 2 ? #ff7b93 : #e99578;
-        opacity: root.mood == 2 ? 0.85 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
+        border-radius: 4px;
+        background: (root.mood == 2 || root.mood == 4) ? #ff7b93 : #e99578;
+        opacity: (root.mood == 2 || root.mood == 4) ? 0.9 : (0.68 + (root.anim_on ? sin(360deg * root.t_sway) * 0.12 : 0.0));
     }
 
     // Mood 0: Blinking Glossy Eyes with Catchlights
@@ -243,6 +250,26 @@ export component SakuMascot inherits Rectangle {
         source: @image-url("assets/mascot-eyes-sleepy.svg");
         image-fit: contain;
     }
+    if (root.mood == 4): Text {
+        x: root.body_cx - 24px;
+        y: root.body_cy - 13px;
+        width: 18px;
+        text: "^";
+        color: #5a3e30;
+        font-size: 18px;
+        font-weight: 800;
+        horizontal-alignment: center;
+    }
+    if (root.mood == 4): Text {
+        x: root.body_cx + 6px;
+        y: root.body_cy - 13px;
+        width: 18px;
+        text: "^";
+        color: #5a3e30;
+        font-size: 18px;
+        font-weight: 800;
+        horizontal-alignment: center;
+    }
 
     // Mouths
     if (root.mood == 0): Image {
@@ -261,7 +288,7 @@ export component SakuMascot inherits Rectangle {
         source: @image-url("assets/mascot-mouth-laugh.svg");
         image-fit: contain;
     }
-    if (root.mood == 2): Image {
+    if (root.mood == 2 || root.mood == 4): Image {
         width: 24px;
         height: 11px;
         x: root.body_cx - 12px;
@@ -390,6 +417,71 @@ export component SakuMascot inherits Rectangle {
             x: 120px + root.t_rise2 * 8px;
             y: 32px - root.t_rise2 * 24px;
             opacity: 1.0 - root.t_rise2 * 0.9;
+        }
+    }
+
+    // 9.5 Interactive Reaction Burst Particles + Floating Pill
+    if (root.burst_active): Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        for b_idx in [0, 1, 2, 3, 4, 5]: Rectangle {
+            private property <angle> b_ang: b_idx * 60deg - 15deg;
+            private property <length> b_rad: 18px + root.burst_t * 36px;
+            width: 12px;
+            height: 12px;
+            x: root.body_cx + cos(b_ang) * b_rad - 6px;
+            y: root.body_cy - 10px + sin(b_ang) * (b_rad * 0.72) - root.burst_t * 16px - 6px;
+            background: transparent;
+            opacity: 1.0 - root.burst_t * 0.92;
+
+            if (mod(b_idx, 3) == 0): Image {
+                width: 12px;
+                height: 12px;
+                source: @image-url("assets/mascot-heart.svg");
+                image-fit: contain;
+            }
+            if (mod(b_idx, 3) == 1): Image {
+                width: 12px;
+                height: 12px;
+                source: @image-url("assets/mascot-sparkle.svg");
+                image-fit: contain;
+            }
+            if (mod(b_idx, 3) == 2): Rectangle {
+                x: 2px;
+                y: 2px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: #ffd765;
+                border-width: 1.5px;
+                border-color: #a85f3d;
+            }
+        }
+
+        if (root.burst_label != ""): Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 4px - root.burst_t * 14px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.accent;
+            opacity: 1.0 - max(0.0, (root.burst_t - 0.55) / 0.45);
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: root.burst_label;
+                    color: Theme.accent;
+                    font-size: 9px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
 

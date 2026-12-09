@@ -496,3 +496,104 @@ export component SakuSegmentedBar inherits Rectangle {
         }
     }
 }
+
+export component ThemePortalOverlay inherits Rectangle {
+    in property <float> expand_progress: 0.0;
+    in property <float> portal_opacity: 1.0;
+    in property <color> portal_bg: Theme.page;
+    in property <color> portal_ring: Theme.primary_btn;
+    in property <bool> to_dark: true;
+
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    opacity: root.portal_opacity;
+    clip: true;
+
+    private property <length> max_diam: max(root.width, root.height) * 1.22;
+    private property <length> circle_d: 22px + (root.max_diam - 22px) * root.expand_progress;
+
+    // Expanding center circle portal
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.circle_d;
+        height: root.circle_d;
+        border-radius: self.width / 2;
+        background: root.portal_bg;
+        border-width: (root.expand_progress > 0.02 && root.expand_progress < 0.95) ? 3px : 0px;
+        border-color: root.portal_ring;
+    }
+
+    // Center Sun / Moon crest during initial bloom
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 64px;
+        height: 64px;
+        border-radius: 32px;
+        background: Theme.surface_warm;
+        border-width: 2px;
+        border-color: root.portal_ring;
+        opacity: root.expand_progress < 0.85
+            ? min(1.0, root.expand_progress * 4.5)
+            : max(0.0, (1.0 - root.expand_progress) * 6.5);
+
+        Image {
+            x: 16px;
+            y: 16px;
+            width: 32px;
+            height: 32px;
+            source: root.to_dark ? @image-url("assets/ui-moon.svg") : @image-url("assets/ui-sun.svg");
+            colorize: root.to_dark ? #ffe49c : #f5a623;
+            image-fit: contain;
+        }
+    }
+}
+
+export component CelebrationOverlay inherits Rectangle {
+    in property <float> progress: 0.0;
+
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    clip: true;
+
+    for idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]: Rectangle {
+        private property <angle> spread_ang: idx * 36deg + 18deg;
+        private property <length> spread_r: 24px + root.progress * 155px;
+        width: 16px;
+        height: 16px;
+        x: parent.width / 2 + cos(spread_ang) * spread_r - 8px;
+        y: parent.height * 0.34 - sin(180deg * root.progress) * 90px + sin(spread_ang) * (spread_r * 0.58) + root.progress * 110px;
+        background: transparent;
+        opacity: 1.0 - max(0.0, (root.progress - 0.65) / 0.35);
+
+        if (mod(idx, 3) == 0): Image {
+            width: 16px;
+            height: 16px;
+            source: @image-url("assets/mascot-sparkle.svg");
+            image-fit: contain;
+        }
+        if (mod(idx, 3) == 1): Image {
+            width: 15px;
+            height: 15px;
+            source: @image-url("assets/mascot-heart.svg");
+            image-fit: contain;
+        }
+        if (mod(idx, 3) == 2): Rectangle {
+            x: 3px;
+            y: 3px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: #ffd765;
+            border-width: 1.5px;
+            border-color: #a85f3d;
+        }
+    }
+}
