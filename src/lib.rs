@@ -21,7 +21,7 @@ use model::{
 };
 use security::zeroize_string;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
 
 slint::include_modules!();
 
@@ -57,11 +57,17 @@ struct PlatformOps {
     request_post_notif: Option<Box<dyn Fn()>>,
     ack_open_detected_tx: Option<Rc<dyn Fn(&str)>>,
     simulate_detected_tx: Option<Box<dyn Fn()>>,
+    pick_wallet_image: Option<Rc<dyn Fn(&str)>>,
+    pick_receipt_photo: Option<Rc<dyn Fn(bool)>>,
+    search_giphy: Option<Rc<dyn Fn(&str, &str)>>,
+    get_giphy_key: Option<Rc<dyn Fn() -> Option<String>>>,
+    save_giphy_key: Option<Rc<dyn Fn(&str)>>,
 }
 
 struct AppRuntime {
     store: Store,
     export_dir: PathBuf,
+    wallet_card_images: HashMap<u64, slint::Image>,
     poke_count: u32,
     poke_combo: u8,
     last_poke_at: Option<Instant>,
@@ -75,6 +81,8 @@ struct AppRuntime {
     history_filter: i32,
     history_period: i32,
     history_search: String,
+    wallet_stats_period: i32,
+    wallet_stats_wallet_filter: i32,
     deadline_modified: bool,
     pin_buffer: String,
     portal_timer: slint::Timer,
@@ -715,6 +723,300 @@ fn build_wallet_activity_item(
     }
 }
 
+const WALLET_CATEGORY_LABELS: [&str; 8] = [
+    "Makanan",
+    "Transportasi",
+    "Belanja",
+    "Tagihan",
+    "Kesehatan",
+    "Hiburan",
+    "Pendidikan",
+    "Lainnya",
+];
+
+fn wallet_category_label(index: i32) -> &'static str {
+    WALLET_CATEGORY_LABELS
+        .get(index.clamp(0, 7) as usize)
+        .copied()
+        .unwrap_or("Lainnya")
+}
+
+fn wallet_category_index(category: &str) -> i32 {
+    WALLET_CATEGORY_LABELS
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(category.trim()))
+        .unwrap_or(7) as i32
+}
+
+fn guess_wallet_category(text: &str) -> i32 {
+    let lower = text.to_lowercase();
+    if [
+        "makan", "resto", "restoran", "kopi", "cafe", "café", "food", "warung",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+    {
+        0
+    } else if [
+        "ojek",
+        "transport",
+        "grab",
+        "gojek",
+        "parkir",
+        "tol",
+        "bensin",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+    {
+        1
+    } else if ["belanja", "market", "mart", "supermarket", "shop", "store"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        2
+    } else if [
+        "listrik",
+        "air",
+        "internet",
+        "tagihan",
+        "pulsa",
+        "pascabayar",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+    {
+        3
+    } else if ["klinik", "dokter", "apotek", "farmasi", "rumah sakit"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        4
+    } else if ["bioskop", "game", "hiburan", "streaming", "spotify"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        5
+    } else if ["sekolah", "kampus", "buku", "kursus", "pendidikan"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        6
+    } else {
+        7
+    }
+}
+
+#[cfg(target_os = "android")]
+fn parse_receipt_amount(text: &str) -> Option<u64> {
+    let mut best: Option<(u8, u64)> = None;
+    for line in text.lines() {
+        let lower = line.to_lowercase();
+        let score = if [
+            "grand total",
+            "total bayar",
+            "total",
+            "jumlah bayar",
+            "amount",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+        {
+            4
+        } else if lower.contains("rp") || lower.contains("idr") {
+            3
+        } else if ["bayar", "tunai", "debit", "kredit"]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            2
+        } else {
+            1
+        };
+        for token in line.split_whitespace() {
+            let token =
+                token.trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.' && ch != ',');
+            if token.is_empty() || !token.chars().any(|ch| ch.is_ascii_digit()) {
+                continue;
+            }
+            let digits = token
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>();
+            if digits.len() < 3 || digits.len() > 15 {
+                continue;
+            }
+            let amount = if token.contains(['.', ',']) {
+                let last_sep = token.rfind(['.', ',']).unwrap_or(0);
+                let decimals = token[last_sep + 1..]
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .count();
+                if decimals == 2 && token[..last_sep].contains(['.', ',']) {
+                    token[..last_sep]
+                        .chars()
+                        .filter(char::is_ascii_digit)
+                        .collect::<String>()
+                        .parse::<u64>()
+                        .ok()
+                } else if decimals == 2 {
+                    digits
+                        .get(..digits.len().saturating_sub(2))
+                        .and_then(|whole| whole.parse::<u64>().ok())
+                } else {
+                    digits.parse::<u64>().ok()
+                }
+            } else {
+                digits.parse::<u64>().ok()
+            };
+            let Some(amount) = amount.filter(|amount| (100..=1_000_000_000_000).contains(amount))
+            else {
+                continue;
+            };
+            if best.is_none_or(|(old_score, old_amount)| {
+                score > old_score || (score == old_score && amount > old_amount)
+            }) {
+                best = Some((score, amount));
+            }
+        }
+    }
+    best.map(|(_, amount)| amount)
+}
+
+#[cfg(target_os = "android")]
+fn receipt_merchant(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| {
+            let lower = line.to_lowercase();
+            line.chars().any(char::is_alphabetic)
+                && ![
+                    "total",
+                    "rp",
+                    "idr",
+                    "tunai",
+                    "kembali",
+                    "terima kasih",
+                    "thank",
+                ]
+                .iter()
+                .any(|word| lower.contains(word))
+                && line.chars().count() <= 42
+        })
+        .unwrap_or("Pengeluaran dari struk")
+        .chars()
+        .take(42)
+        .collect()
+}
+
+fn build_wallet_category_stats(
+    data: &SavingsData,
+    wallet_filter: i32,
+    period: i32,
+    now_dt: chrono::DateTime<Local>,
+    hide: bool,
+) -> (Vec<CategoryStatItem>, u64, u64) {
+    let selected_wallet_id = if wallet_filter >= 0 {
+        data.wallet_accounts
+            .get(wallet_filter as usize)
+            .filter(|wallet| wallet.role == WalletRole::General)
+            .map(|wallet| wallet.id)
+    } else {
+        None
+    };
+    let week_start = now_dt.date_naive() - chrono::Duration::days(6);
+    let mut week_total = 0_u64;
+    let mut month_total = 0_u64;
+    let mut selected_total = 0_u64;
+    let mut categories = [0_u64; 8];
+
+    for entry in data.wallet_entries.iter().filter(|entry| !entry.is_income) {
+        if let Some(wallet_id) = selected_wallet_id
+            && entry.wallet_id != wallet_id
+        {
+            continue;
+        }
+        let Some(entry_dt) = Local.timestamp_opt(entry.created_at as i64, 0).single() else {
+            continue;
+        };
+        let in_week =
+            entry_dt.date_naive() >= week_start && entry_dt.date_naive() <= now_dt.date_naive();
+        let in_month = entry_dt.year() == now_dt.year() && entry_dt.month() == now_dt.month();
+        if in_week {
+            week_total = week_total.saturating_add(entry.amount);
+        }
+        if in_month {
+            month_total = month_total.saturating_add(entry.amount);
+        }
+        if if period == 0 { in_week } else { in_month } {
+            selected_total = selected_total.saturating_add(entry.amount);
+            let index = wallet_category_index(&entry.category) as usize;
+            categories[index] = categories[index].saturating_add(entry.amount);
+        }
+    }
+
+    let mut items = categories
+        .iter()
+        .enumerate()
+        .filter(|(_, amount)| **amount > 0)
+        .map(|(index, amount)| CategoryStatItem {
+            label: WALLET_CATEGORY_LABELS[index].into(),
+            amount_text: format_masked(format_rupiah(*amount), hide).into(),
+            percent: if selected_total == 0 {
+                0
+            } else {
+                ((*amount as f64 / selected_total as f64) * 100.0).round() as i32
+            },
+            category_index: index as i32,
+        })
+        .collect::<Vec<_>>();
+    items.sort_by(|a, b| b.percent.cmp(&a.percent));
+    (items, week_total, month_total)
+}
+
+#[cfg(target_os = "android")]
+fn scan_receipt_image(
+    image_path: &std::path::Path,
+) -> Result<(String, String, i32, String), String> {
+    let files_dir = image_path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| "Lokasi struk tidak bisa dibaca.".to_owned())?;
+    let detection_path = files_dir.join("ocr/text-detection.rten");
+    let recognition_path = files_dir.join("ocr/text-recognition.rten");
+    let detection_model = rten::Model::load_file(detection_path).map_err(|_| {
+        "Model OCR tidak bisa dibaca. Buka kembali aplikasi lalu coba lagi.".to_owned()
+    })?;
+    let recognition_model = rten::Model::load_file(recognition_path).map_err(|_| {
+        "Model OCR tidak bisa dibaca. Buka kembali aplikasi lalu coba lagi.".to_owned()
+    })?;
+    let engine = ocrs::OcrEngine::new(ocrs::OcrEngineParams {
+        detection_model: Some(detection_model),
+        recognition_model: Some(recognition_model),
+        ..Default::default()
+    })
+    .map_err(|_| "Mesin baca struk gagal disiapkan.".to_owned())?;
+    let image = image::open(image_path).map_err(|_| {
+        "Format foto ini belum didukung. Coba pilih JPG, PNG, atau WebP.".to_owned()
+    })?;
+    let image = image.thumbnail(1800, 1800).into_rgb8();
+    let source = ocrs::ImageSource::from_bytes(image.as_raw(), image.dimensions())
+        .map_err(|_| "Ukuran foto tidak bisa diproses.".to_owned())?;
+    let input = engine
+        .prepare_input(source)
+        .map_err(|_| "Foto struk belum bisa dibaca. Coba foto yang lebih terang.".to_owned())?;
+    let recognized = engine
+        .get_text(&input)
+        .map_err(|_| "Teks pada struk belum terbaca jelas.".to_owned())?;
+    let text = recognized.chars().take(1200).collect::<String>();
+    let amount = parse_receipt_amount(&text)
+        .map(|amount| amount.to_string())
+        .unwrap_or_default();
+    let note = receipt_merchant(&text);
+    let category = guess_wallet_category(&text);
+    Ok((amount, note, category, text))
+}
+
 fn entry_matches_period(
     created_at: u64,
     period: i32,
@@ -790,6 +1092,7 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
         ui.set_wallet_accounts(ModelRc::new(
             VecModel::from(Vec::<WalletAccountItem>::new()),
         ));
+        ui.set_wallet_category_stats(ModelRc::new(VecModel::from(Vec::<CategoryStatItem>::new())));
         ui.set_can_add_wallet(false);
         ui.set_recent_activities(ModelRc::new(VecModel::from(Vec::<ActivityItem>::new())));
         ui.set_activities(ModelRc::new(VecModel::from(Vec::<ActivityItem>::new())));
@@ -807,22 +1110,82 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_level_progress(level_progress_percent(analytics.total_saved));
     ui.set_mascot_quote(mascot_speech_quote(data, now_dt, rt.poke_count).into());
 
+    let total_wallet_balance = data
+        .wallet_accounts
+        .iter()
+        .map(|wallet| wallet_account_balance(data, wallet.id))
+        .fold(0_i128, i128::saturating_add);
+    ui.set_wallets_total_text(
+        format_masked(format_signed_rupiah(total_wallet_balance), hide).into(),
+    );
+
     let wallet_account_items: Vec<WalletAccountItem> = data
         .wallet_accounts
         .iter()
         .enumerate()
         .map(|(index, wallet)| {
             let amount = wallet_account_balance(data, wallet.id);
+            let monthly_expense = data
+                .wallet_entries
+                .iter()
+                .filter(|entry| entry.wallet_id == wallet.id && !entry.is_income)
+                .filter(|entry| {
+                    Local
+                        .timestamp_opt(entry.created_at as i64, 0)
+                        .single()
+                        .is_some_and(|date| {
+                            date.year() == now_dt.year() && date.month() == now_dt.month()
+                        })
+                })
+                .fold(0_u64, |total, entry| total.saturating_add(entry.amount));
             WalletAccountItem {
                 wallet_index: index.min(i32::MAX as usize) as i32,
                 name: wallet.name.clone().into(),
                 amount_text: format_masked(format_signed_rupiah(amount), hide).into(),
                 is_savings: wallet.role == WalletRole::Savings,
+                card_template: wallet.card_template as i32,
+                has_card_image: rt.wallet_card_images.contains_key(&wallet.id),
+                card_image: rt
+                    .wallet_card_images
+                    .get(&wallet.id)
+                    .cloned()
+                    .unwrap_or_default(),
+                expense_text: if wallet.role == WalletRole::Savings {
+                    "".into()
+                } else {
+                    format!(
+                        "Keluar bulan ini · {}",
+                        format_masked(format_compact_rupiah(monthly_expense), hide)
+                    )
+                    .into()
+                },
+                target_text: if wallet.role == WalletRole::Savings {
+                    format_masked(format_rupiah(analytics.total_target), hide).into()
+                } else {
+                    "".into()
+                },
+                progress_percent: if wallet.role == WalletRole::Savings {
+                    analytics.overall_progress
+                } else {
+                    0
+                },
             }
         })
         .collect();
     ui.set_can_add_wallet(data.wallet_accounts.len() < MAX_APP_WALLETS);
     ui.set_wallet_accounts(ModelRc::new(VecModel::from(wallet_account_items)));
+    ui.set_wallet_stats_period(rt.wallet_stats_period);
+    ui.set_wallet_stats_wallet_filter(rt.wallet_stats_wallet_filter);
+    let (category_stats, week_spend, month_spend) = build_wallet_category_stats(
+        data,
+        rt.wallet_stats_wallet_filter,
+        rt.wallet_stats_period,
+        now_dt,
+        hide,
+    );
+    ui.set_wallet_category_stats(ModelRc::new(VecModel::from(category_stats)));
+    ui.set_wallet_spend_week_text(format_masked(format_rupiah(week_spend), hide).into());
+    ui.set_wallet_spend_month_text(format_masked(format_rupiah(month_spend), hide).into());
 
     ui.set_monthly_net_text(
         format_masked(format_signed_rupiah(analytics.monthly_net), hide).into(),
@@ -1337,6 +1700,7 @@ fn open_detected_expense_dialog(
     ui.set_wallet_entry_is_detected(true);
     ui.set_wallet_entry_amount(tx.amount.to_string().into());
     ui.set_wallet_entry_note(note.into());
+    ui.set_wallet_entry_category_index(guess_wallet_category(&tx.summary));
     ui.set_wallet_entry_error("".into());
     ui.set_show_wallet_entry_dialog(true);
 }
@@ -1659,6 +2023,19 @@ fn run_app(
     platform: PlatformOps,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (store, recovered_from_corrupt) = Store::load(path);
+    let wallet_card_images = store
+        .data
+        .wallet_accounts
+        .iter()
+        .filter_map(|wallet| {
+            if wallet.card_image_path.is_empty() {
+                return None;
+            }
+            slint::Image::load_from_path(&PathBuf::from(&wallet.card_image_path))
+                .ok()
+                .map(|image| (wallet.id, image))
+        })
+        .collect::<HashMap<_, _>>();
     let initial_locked = store.is_vault_locked();
     let initial_lockout_err = if initial_locked {
         let now = now_seconds();
@@ -1717,6 +2094,7 @@ fn run_app(
     let runtime = Rc::new(RefCell::new(AppRuntime {
         store,
         export_dir: export_dir.clone(),
+        wallet_card_images,
         poke_count: 0,
         poke_combo: 0,
         last_poke_at: None,
@@ -1730,6 +2108,8 @@ fn run_app(
         history_filter: 0,
         history_period: 0,
         history_search: String::new(),
+        wallet_stats_period: 1,
+        wallet_stats_wallet_filter: -1,
         deadline_modified: false,
         pin_buffer: String::new(),
         portal_timer: slint::Timer::default(),
@@ -1752,6 +2132,13 @@ fn run_app(
     if let Ok(mut guard) = ANDROID_UI.lock() {
         *guard = Some(ui.as_weak());
     }
+
+    let gif_key = platform
+        .get_giphy_key
+        .as_ref()
+        .and_then(|get| get())
+        .unwrap_or_default();
+    ui.set_gif_api_key(gif_key.into());
 
     sync_settings_drafts(&ui, &runtime.borrow().store.data);
     refresh_ui(&ui, &runtime.borrow());
@@ -2249,6 +2636,505 @@ fn run_app(
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
+        ui.on_open_wallet_card_customize(move |wallet_index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let state = rt.borrow();
+            let Some(wallet) = state
+                .store
+                .data
+                .wallet_accounts
+                .get(wallet_index.max(0) as usize)
+            else {
+                return;
+            };
+            ui.set_card_customize_wallet_index(wallet_index);
+            ui.set_card_customize_template(wallet.card_template as i32);
+            ui.set_card_customize_has_image(state.wallet_card_images.contains_key(&wallet.id));
+            ui.set_wallet_gif_status("".into());
+            ui.set_wallet_gif_results(ModelRc::new(VecModel::from(Vec::<GifSearchItem>::new())));
+            ui.set_show_wallet_card_customize_dialog(true);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_select_wallet_card_template(move |template| {
+            let Some(ui) = weak.upgrade() else { return };
+            let wallet_index = ui.get_card_customize_wallet_index().max(0) as usize;
+            let result = {
+                let mut state = rt.borrow_mut();
+                let Some(wallet_id) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index)
+                    .map(|wallet| wallet.id)
+                else {
+                    return;
+                };
+                let snapshot = state.store.data.clone();
+                if let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter_mut()
+                    .find(|wallet| wallet.id == wallet_id)
+                {
+                    wallet.card_template = template.clamp(0, 5) as u8;
+                    wallet.card_image_path.clear();
+                }
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    Err("Template kartu belum tersimpan. Coba lagi ya.".to_owned())
+                } else {
+                    state.wallet_card_images.remove(&wallet_id);
+                    Ok(())
+                }
+            };
+            match result {
+                Ok(()) => {
+                    ui.set_card_customize_template(template.clamp(0, 5));
+                    ui.set_card_customize_has_image(false);
+                    refresh_ui(&ui, &rt.borrow());
+                }
+                Err(error) => show_toast(&ui, &rt, &error, 2),
+            }
+        });
+    }
+
+    {
+        let pick_wallet_image = platform.pick_wallet_image.clone();
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_pick_wallet_card_image(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let wallet_id = rt
+                .borrow()
+                .store
+                .data
+                .wallet_accounts
+                .get(ui.get_card_customize_wallet_index().max(0) as usize)
+                .map(|wallet| wallet.id);
+            let (Some(wallet_id), Some(pick)) = (wallet_id, pick_wallet_image.as_ref()) else {
+                ui.set_wallet_gif_status("Pemilih gambar tersedia di aplikasi Android.".into());
+                return;
+            };
+            pick(&wallet_id.to_string());
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_clear_wallet_card_image(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let wallet_index = ui.get_card_customize_wallet_index().max(0) as usize;
+            let result = {
+                let mut state = rt.borrow_mut();
+                let Some(wallet_id) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index)
+                    .map(|wallet| wallet.id)
+                else {
+                    return;
+                };
+                let snapshot = state.store.data.clone();
+                if let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter_mut()
+                    .find(|wallet| wallet.id == wallet_id)
+                {
+                    wallet.card_image_path.clear();
+                }
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    Err("Gambar kartu belum bisa dihapus. Coba lagi ya.".to_owned())
+                } else {
+                    state.wallet_card_images.remove(&wallet_id);
+                    Ok(())
+                }
+            };
+            match result {
+                Ok(()) => {
+                    ui.set_card_customize_has_image(false);
+                    refresh_ui(&ui, &rt.borrow());
+                }
+                Err(error) => show_toast(&ui, &rt, &error, 2),
+            }
+        });
+    }
+
+    {
+        let search_giphy = platform.search_giphy.clone();
+        let get_giphy_key = platform.get_giphy_key.clone();
+        let weak = ui.as_weak();
+        ui.on_search_wallet_gif(move |query| {
+            let Some(ui) = weak.upgrade() else { return };
+            let query = query.trim().chars().take(48).collect::<String>();
+            if query.is_empty() {
+                ui.set_wallet_gif_status("Tulis kata kunci GIF dulu ya.".into());
+                return;
+            }
+            let key = get_giphy_key
+                .as_ref()
+                .and_then(|get| get())
+                .unwrap_or_default();
+            if key.trim().is_empty() {
+                ui.set_wallet_gif_status("Simpan API key GIPHY gratis di Setelan dulu ya.".into());
+                return;
+            }
+            let Some(search) = search_giphy.as_ref() else {
+                ui.set_wallet_gif_status(
+                    "Pencarian GIF hanya tersedia di aplikasi Android.".into(),
+                );
+                return;
+            };
+            ui.set_wallet_gif_status("Mencari GIF…".into());
+            search(&query, &key);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_choose_wallet_gif(move |path| {
+            let Some(ui) = weak.upgrade() else { return };
+            let wallet_index = ui.get_card_customize_wallet_index().max(0) as usize;
+            let Some(image) = slint::Image::load_from_path(&PathBuf::from(path.as_str())).ok()
+            else {
+                ui.set_wallet_gif_status("GIF tidak bisa dibuka. Pilih GIF lain ya.".into());
+                return;
+            };
+            let result = {
+                let mut state = rt.borrow_mut();
+                let Some(wallet_id) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index)
+                    .map(|wallet| wallet.id)
+                else {
+                    return;
+                };
+                let snapshot = state.store.data.clone();
+                if let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter_mut()
+                    .find(|wallet| wallet.id == wallet_id)
+                {
+                    wallet.card_image_path = path.to_string();
+                }
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    Err("GIF belum tersimpan di kartu. Coba lagi ya.".to_owned())
+                } else {
+                    state.wallet_card_images.insert(wallet_id, image);
+                    Ok(())
+                }
+            };
+            match result {
+                Ok(()) => {
+                    ui.set_card_customize_has_image(true);
+                    refresh_ui(&ui, &rt.borrow());
+                    show_toast(&ui, &rt, "GIF dipasang di kartu dompet ✨", 0);
+                }
+                Err(error) => show_toast(&ui, &rt, &error, 2),
+            }
+        });
+    }
+
+    {
+        let save_giphy_key = platform.save_giphy_key.clone();
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_save_gif_api_key(move |raw_key| {
+            let Some(ui) = weak.upgrade() else { return };
+            let key = raw_key.trim().chars().take(160).collect::<String>();
+            if let Some(save) = save_giphy_key.as_ref() {
+                save(&key);
+                ui.set_gif_api_key(key.into());
+                show_toast(&ui, &rt, "Kunci GIPHY tersimpan di perangkat.", 0);
+            } else {
+                ui.set_gif_api_key(key.into());
+                show_toast(&ui, &rt, "Kunci GIF hanya tersimpan di Android.", 2);
+            }
+        });
+    }
+
+    {
+        let pick_receipt = platform.pick_receipt_photo.clone();
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_open_receipt_scan(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let wallet_index = rt
+                .borrow()
+                .store
+                .data
+                .wallet_accounts
+                .iter()
+                .position(|wallet| wallet.role == WalletRole::General)
+                .unwrap_or(0);
+            ui.set_receipt_wallet_index(wallet_index as i32);
+            ui.set_receipt_amount("".into());
+            ui.set_receipt_note("".into());
+            ui.set_receipt_category_index(7);
+            ui.set_receipt_has_preview(false);
+            ui.set_receipt_scan_text("".into());
+            ui.set_receipt_scan_status("Pilih foto struk atau ambil gambar.".into());
+            ui.set_show_receipt_scan_dialog(true);
+        });
+        let weak = ui.as_weak();
+        ui.on_pick_receipt_photo(move |camera| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(pick) = pick_receipt.as_ref() else {
+                ui.set_receipt_scan_status(
+                    "Kamera dan galeri tersedia di aplikasi Android.".into(),
+                );
+                return;
+            };
+            ui.set_receipt_scan_status(
+                if camera {
+                    "Membuka kamera…"
+                } else {
+                    "Pilih gambar struk atau screenshot…"
+                }
+                .into(),
+            );
+            pick(camera);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_save_receipt_scan(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(amount) = parse_rupiah_input(&ui.get_receipt_amount()) else {
+                ui.set_receipt_scan_status(
+                    "Nominal belum terbaca dengan benar. Periksa lalu masukkan nominalnya.".into(),
+                );
+                return;
+            };
+            let wallet_index = ui.get_receipt_wallet_index().max(0) as usize;
+            let note = ui.get_receipt_note();
+            let category = wallet_category_label(ui.get_receipt_category_index());
+            let result = {
+                let mut state = rt.borrow_mut();
+                let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index)
+                    .cloned()
+                    .filter(|wallet| wallet.role == WalletRole::General)
+                else {
+                    ui.set_receipt_scan_status("Pilih dompet biasa yang masih aktif.".into());
+                    return;
+                };
+                let snapshot = state.store.data.clone();
+                if let Err(error) = record_wallet_entry(
+                    &mut state.store.data,
+                    wallet.id,
+                    amount,
+                    false,
+                    &note,
+                    category,
+                    now_seconds(),
+                ) {
+                    state.store.data = snapshot;
+                    Err(error)
+                } else if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    Err("Transaksi belum tersimpan. Coba lagi ya.".to_owned())
+                } else {
+                    Ok(wallet.name)
+                }
+            };
+            match result {
+                Ok(wallet_name) => {
+                    ui.set_show_receipt_scan_dialog(false);
+                    ui.set_receipt_is_scanning(false);
+                    ui.set_receipt_amount("".into());
+                    ui.set_receipt_note("".into());
+                    ui.set_receipt_scan_text("".into());
+                    refresh_ui(&ui, &rt.borrow());
+                    show_toast(
+                        &ui,
+                        &rt,
+                        &format!("Pengeluaran dicatat di {wallet_name} ✓"),
+                        0,
+                    );
+                }
+                Err(error) => ui.set_receipt_scan_status(error.into()),
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_android_wallet_image_selected(move |wallet_id_text, path_text| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(wallet_id) = wallet_id_text.parse::<u64>() else {
+                return;
+            };
+            let path = PathBuf::from(path_text.as_str());
+            let allowed_root = rt.borrow().export_dir.parent().map(PathBuf::from);
+            if !allowed_root
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root))
+            {
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Gambar kartu harus berasal dari penyimpanan privat Saku.",
+                    2,
+                );
+                return;
+            }
+            let Ok(image) = slint::Image::load_from_path(&path) else {
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Format gambar belum bisa dibuka. Coba JPG, PNG, WebP, atau GIF.",
+                    2,
+                );
+                return;
+            };
+            let result = {
+                let mut state = rt.borrow_mut();
+                let snapshot = state.store.data.clone();
+                let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter_mut()
+                    .find(|wallet| wallet.id == wallet_id)
+                else {
+                    return;
+                };
+                wallet.card_image_path = path.to_string_lossy().to_string();
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    Err("Gambar belum tersimpan ke kartu dompet.".to_owned())
+                } else {
+                    state.wallet_card_images.insert(wallet_id, image);
+                    Ok(())
+                }
+            };
+            match result {
+                Ok(()) => {
+                    ui.set_card_customize_has_image(true);
+                    refresh_ui(&ui, &rt.borrow());
+                    show_toast(&ui, &rt, "Gambar kartu dompet diperbarui ✨", 0);
+                }
+                Err(error) => show_toast(&ui, &rt, &error, 2),
+            }
+        });
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_android_receipt_image_selected(move |path_text| {
+            let Some(ui) = weak.upgrade() else { return };
+            if path_text.is_empty() {
+                ui.set_receipt_is_scanning(false);
+                ui.set_receipt_scan_status("Foto belum diterima. Coba pilih gambar atau ambil foto lagi.".into());
+                return;
+            }
+            let image_path = PathBuf::from(path_text.as_str());
+            let path_is_private_receipt = rt
+                .borrow()
+                .export_dir
+                .parent()
+                .is_some_and(|root| image_path.starts_with(root.join("receipts")));
+            if !path_is_private_receipt {
+                ui.set_receipt_is_scanning(false);
+                ui.set_receipt_scan_status(
+                    "File struk tidak tersimpan di folder privat Saku.".into(),
+                );
+                return;
+            }
+            let preview = slint::Image::load_from_path(&image_path).unwrap_or_default();
+            ui.set_receipt_preview(preview);
+            ui.set_receipt_has_preview(true);
+            ui.set_receipt_is_scanning(true);
+            ui.set_receipt_scan_status("Membaca teks struk di perangkat…".into());
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let result = scan_receipt_image(&image_path);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_receipt_is_scanning(false);
+                    match result {
+                        Ok((amount, note, category_index, raw_text)) => {
+                            ui.set_receipt_amount(amount.into());
+                            ui.set_receipt_note(note.into());
+                            ui.set_receipt_category_index(category_index);
+                            ui.set_receipt_scan_text(raw_text.into());
+                            ui.set_receipt_scan_status(
+                                "Hasil sudah terbaca. Cek nominal dan catatan sebelum mencatat."
+                                    .into(),
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_receipt_scan_text("".into());
+                            ui.set_receipt_scan_status(error.into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_android_giphy_search_results(move |json, status| {
+            let Some(ui) = weak.upgrade() else { return };
+            let parsed = serde_json::from_str::<Vec<serde_json::Value>>(&json);
+            let items = parsed
+                .ok()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter_map(|item| {
+                    let path = item.get("path")?.as_str()?;
+                    let preview_path = item
+                        .get("preview_path")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(path);
+                    let preview =
+                        slint::Image::load_from_path(&PathBuf::from(preview_path)).ok()?;
+                    Some(GifSearchItem {
+                        path: path.into(),
+                        preview,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let item_count = items.len();
+            ui.set_wallet_gif_results(ModelRc::new(VecModel::from(items)));
+            ui.set_wallet_gif_status(if item_count == 0 && !status.is_empty() {
+                status
+            } else if item_count == 0 {
+                "GIF tidak ditemukan. Coba kata kunci lain.".into()
+            } else {
+                format!("{} GIF siap dipilih.", item_count).into()
+            });
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
         ui.on_open_wallet_entry(move |wallet_index, is_income| {
             let Some(ui) = weak.upgrade() else { return };
             let is_general_wallet = {
@@ -2270,6 +3156,7 @@ fn run_app(
             ui.set_wallet_entry_is_detected(false);
             ui.set_wallet_entry_amount("".into());
             ui.set_wallet_entry_note("".into());
+            ui.set_wallet_entry_category_index(7);
             ui.set_wallet_entry_error("".into());
             ui.set_show_wallet_entry_dialog(true);
         });
@@ -2592,6 +3479,7 @@ fn run_app(
                 return;
             };
             let note = ui.get_wallet_entry_note();
+            let category = wallet_category_label(ui.get_wallet_entry_category_index());
             let wallet_index = ui.get_selected_wallet_account_index();
             let is_income = ui.get_wallet_entry_is_income();
 
@@ -2615,6 +3503,7 @@ fn run_app(
                     amount,
                     is_income,
                     &note,
+                    category,
                     now_seconds(),
                 ) {
                     state.store.data = snapshot;
@@ -3497,6 +4386,26 @@ fn run_app(
             if let Some(ui) = weak.upgrade() {
                 ui.set_history_subtab(subtab);
             }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_set_wallet_stats_period(move |period| {
+            let Some(ui) = weak.upgrade() else { return };
+            rt.borrow_mut().wallet_stats_period = period.clamp(0, 1);
+            refresh_ui(&ui, &rt.borrow());
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_set_wallet_stats_wallet_filter(move |filter| {
+            let Some(ui) = weak.upgrade() else { return };
+            rt.borrow_mut().wallet_stats_wallet_filter = filter.max(-1);
+            refresh_ui(&ui, &rt.borrow());
         });
     }
 
@@ -4696,6 +5605,73 @@ pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnAutoDetectState
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnWalletImageSelected<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    wallet_id: jni::objects::JString<'local>,
+    path: jni::objects::JString<'local>,
+) {
+    let values = env
+        .with_env(|env| -> jni::errors::Result<(String, String)> {
+            Ok((wallet_id.try_to_string(env)?, path.try_to_string(env)?))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let wallet_id = values.0;
+        let path = values.1;
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_wallet_image_selected(wallet_id.into(), path.into());
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnReceiptImageSelected<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    path: jni::objects::JString<'local>,
+) {
+    let path = env
+        .with_env(|env| -> jni::errors::Result<String> { path.try_to_string(env) })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_receipt_image_selected(path.into());
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnGiphySearchResults<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _cls: jni::objects::JClass<'local>,
+    json: jni::objects::JString<'local>,
+    status: jni::objects::JString<'local>,
+) {
+    let values = env
+        .with_env(|env| -> jni::errors::Result<(String, String)> {
+            Ok((json.try_to_string(env)?, status.try_to_string(env)?))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    if let Ok(guard) = ANDROID_UI.lock()
+        && let Some(weak) = guard.as_ref()
+    {
+        let json = values.0;
+        let status = values.1;
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_android_giphy_search_results(json.into(), status.into());
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     let bg_hook: BgHookSlot = Rc::new(RefCell::new(None));
     let hook_listener = Rc::clone(&bg_hook);
@@ -4745,6 +5721,11 @@ fn android_main(app: slint::android::AndroidApp) {
     let app_ad_post_notif = app.clone();
     let app_ad_ack_open = app.clone();
     let app_ad_sim = app.clone();
+    let app_wallet_image = app.clone();
+    let app_pick_receipt = app.clone();
+    let app_search_giphy = app.clone();
+    let app_get_giphy_key = app.clone();
+    let app_save_giphy_key = app.clone();
     let platform = PlatformOps {
         show_kbd: Some(Box::new(move || {
             call_android_activity_void(&app_show_kbd, jni::jni_str!("requestShowKeyboard"))
@@ -4825,6 +5806,29 @@ fn android_main(app: slint::android::AndroidApp) {
         })),
         simulate_detected_tx: Some(Box::new(move || {
             call_android_activity_void(&app_ad_sim, jni::jni_str!("simulateDetectedTx"))
+        })),
+        pick_wallet_image: Some(Rc::new(move |wallet_id| {
+            call_android_activity_str1(
+                &app_wallet_image,
+                jni::jni_str!("pickWalletCardImage"),
+                wallet_id,
+            )
+        })),
+        pick_receipt_photo: Some(Rc::new(move |camera| {
+            call_android_activity_str1(
+                &app_pick_receipt,
+                jni::jni_str!("pickReceiptPhoto"),
+                if camera { "1" } else { "0" },
+            )
+        })),
+        search_giphy: Some(Rc::new(move |query, key| {
+            call_android_activity_str2(&app_search_giphy, jni::jni_str!("searchGiphy"), query, key)
+        })),
+        get_giphy_key: Some(Rc::new(move || {
+            call_android_activity_ret_string(&app_get_giphy_key, jni::jni_str!("getGiphyApiKey"))
+        })),
+        save_giphy_key: Some(Rc::new(move |key| {
+            call_android_activity_str1(&app_save_giphy_key, jni::jni_str!("saveGiphyApiKey"), key)
         })),
     };
     if let Err(error) = run_app(

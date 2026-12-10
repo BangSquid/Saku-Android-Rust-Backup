@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, GoalChoice, BankAppItem, WalletAccountItem } from "theme.slint";
+import { Theme, GoalChoice, BankAppItem, WalletAccountItem, GifSearchItem } from "theme.slint";
 import { GoalCategoryIcon, SakuButton, SakuChip, SakuInput, SakuSwitch } from "components.slint";
 
 component WalletPickerRow inherits VerticalLayout {
@@ -2094,6 +2094,7 @@ export component WalletEntryDialog inherits ModalBackdrop {
     in-out property <int> wallet_index: 1;
     in-out property <string> amount_text: "";
     in-out property <string> note_text: "";
+    in-out property <int> category_index: 7;
     in property <string> error_text: "";
     in property <bool> is_income: false;
     in property <bool> is_detected: false;
@@ -2131,6 +2132,26 @@ export component WalletEntryDialog inherits ModalBackdrop {
                             root.wallet_picked(wallet.wallet_index);
                         }
                     }
+                }
+            }
+
+            VerticalLayout {
+                visible: !root.is_income;
+                spacing: 6px;
+                Text { text: "Kategori"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Makan"; selected: root.category_index == 0; clicked => { root.category_index = 0; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Jalan"; selected: root.category_index == 1; clicked => { root.category_index = 1; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Belanja"; selected: root.category_index == 2; clicked => { root.category_index = 2; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Lainnya"; selected: root.category_index == 7; clicked => { root.category_index = 7; } }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Tagihan"; selected: root.category_index == 3; clicked => { root.category_index = 3; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Sehat"; selected: root.category_index == 4; clicked => { root.category_index = 4; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Hiburan"; selected: root.category_index == 5; clicked => { root.category_index = 5; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Belajar"; selected: root.category_index == 6; clicked => { root.category_index = 6; } }
                 }
             }
 
@@ -2198,6 +2219,221 @@ export component WalletEntryDialog inherits ModalBackdrop {
                 bg_pressed: root.is_income ? Theme.primary_btn_pressed : Theme.expense_bg;
                 shadow_color: root.is_income ? Theme.primary_btn_shadow : Theme.expense_bg;
                 text_color: root.is_income ? Theme.primary_btn_text : #ffffff;
+                clicked => { root.submit(); }
+            }
+        }
+    }
+}
+
+export component WalletCardCustomizeDialog inherits ModalBackdrop {
+    in property <int> wallet_index: 0;
+    in property <int> selected_template: 0;
+    in property <bool> has_custom_image: false;
+    in property <string> gif_status: "";
+    in property <[GifSearchItem]> gif_results: [];
+    in-out property <string> gif_query: "";
+    callback choose_template(int);
+    callback choose_image();
+    callback clear_image();
+    callback search_gif(string);
+    callback choose_gif(string);
+
+    ScrollView {
+        height: min(content.preferred-height, max(240px, root.height - root.top_inset - root.bottom_inset - 36px));
+        width: 100%;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            ModalHeader {
+                title: "Hias kartu dompet";
+                subtitle: "Pakai template, gambar sendiri, atau GIF.";
+                close => { root.close(); }
+            }
+
+            Text { text: "TEMPLATE SAKU"; color: Theme.text_muted; font-size: 10px; font-weight: 800; letter-spacing: 0.8px; }
+            HorizontalLayout {
+                spacing: 8px;
+                for template[idx] in [0, 1, 2, 3, 4, 5]: Rectangle {
+                    width: 48px;
+                    height: 38px;
+                    border-radius: 10px;
+                    background: idx == 0 ? #f7c798 : idx == 1 ? #eab987 : idx == 2 ? #f4d489 : idx == 3 ? #b6c8a4 : idx == 4 ? #9fc7c2 : #d2b3cf;
+                    border-width: root.selected_template == idx ? 2px : 1px;
+                    border-color: root.selected_template == idx ? Theme.accent : Theme.border;
+                    Text { text: idx == 0 ? "✦" : idx == 1 ? "☼" : idx == 2 ? "✿" : idx == 3 ? "❋" : idx == 4 ? "≈" : "♡"; color: #ffffffcc; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.choose_template(idx); } }
+                }
+            }
+
+            SakuButton {
+                width: 100%;
+                height: 44px;
+                label: root.has_custom_image ? "Ganti gambar / GIF dari galeri" : "Pilih gambar / GIF dari galeri";
+                bg: Theme.surface;
+                bg_pressed: Theme.surface_warm;
+                shadow_color: Theme.shadow_card;
+                text_color: Theme.text_primary;
+                clicked => { root.choose_image(); }
+            }
+            if (root.has_custom_image): SakuButton {
+                width: 100%;
+                height: 38px;
+                label: "Pakai template saja";
+                bg: Theme.surface_warm;
+                bg_pressed: Theme.border;
+                shadow_color: Theme.shadow_card;
+                text_color: Theme.text_muted;
+                clicked => { root.clear_image(); }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+            Text { text: "CARI GIF DI GIPHY"; color: Theme.text_muted; font-size: 10px; font-weight: 800; letter-spacing: 0.8px; }
+            HorizontalLayout {
+                spacing: 7px;
+                SakuInput { horizontal-stretch: 1; value <=> root.gif_query; placeholder: "Contoh: sunflower"; }
+                SakuButton {
+                    width: 92px;
+                    height: 42px;
+                    font_size: 10px;
+                    label: "Cari GIF";
+                    clicked => { root.search_gif(root.gif_query); }
+                }
+            }
+            Text { text: root.gif_status; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+            Flickable {
+                visible: root.gif_results.length > 0;
+                width: 100%;
+                height: 76px;
+                content-width: gif_row.preferred-width;
+                content-height: self.height;
+                interactive: true;
+                gif_row := HorizontalLayout {
+                    spacing: 8px;
+                    for gif in root.gif_results: Rectangle {
+                        width: 92px;
+                        height: 68px;
+                        border-radius: 10px;
+                        clip: true;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image { width: parent.width; height: parent.height; source: gif.preview; image-fit: cover; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.choose_gif(gif.path); } }
+                    }
+                }
+            }
+            Text {
+                text: "Powered by GIPHY · pencarian hanya mengirim kata kunci ke GIPHY.";
+                color: Theme.text_muted;
+                font-size: 9px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component ReceiptScanDialog inherits ModalBackdrop {
+    in property <[WalletAccountItem]> wallets: [];
+    in property <image> preview_image;
+    in property <bool> has_preview: false;
+    in property <string> status_text: "Pilih foto struk atau ambil gambar.";
+    in property <string> raw_text: "";
+    in property <bool> is_scanning: false;
+    in-out property <int> wallet_index: 1;
+    in-out property <string> amount_text: "";
+    in-out property <string> note_text: "";
+    in-out property <int> category_index: 7;
+    callback wallet_picked(int);
+    callback pick_photo(bool);
+    callback submit();
+
+    ScrollView {
+        height: min(content.preferred-height, max(280px, root.height - root.top_inset - root.bottom_inset - 36px));
+        width: 100%;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            ModalHeader {
+                title: "Scan struk";
+                subtitle: "Nominal dibaca di perangkat lalu kamu cek dulu.";
+                close => { root.close(); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                SakuButton {
+                    horizontal-stretch: 1;
+                    height: 42px;
+                    font_size: 10px;
+                    label: "Kamera";
+                    clicked => { root.pick_photo(true); }
+                }
+                SakuButton {
+                    horizontal-stretch: 1;
+                    height: 42px;
+                    font_size: 10px;
+                    label: "Galeri / screenshot";
+                    bg: Theme.surface;
+                    bg_pressed: Theme.surface_warm;
+                    shadow_color: Theme.shadow_card;
+                    text_color: Theme.text_primary;
+                    clicked => { root.pick_photo(false); }
+                }
+            }
+            if (root.has_preview): Rectangle {
+                width: 100%;
+                height: 132px;
+                border-radius: 14px;
+                clip: true;
+                background: Theme.surface;
+                Image { width: parent.width; height: parent.height; source: root.preview_image; image-fit: contain; }
+            }
+            Text { text: root.status_text; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Simpan ke dompet"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    for wallet in root.wallets: SakuChip {
+                        visible: !wallet.is_savings;
+                        horizontal-stretch: 1;
+                        font_size: 9px;
+                        label: wallet.name;
+                        selected: root.wallet_index == wallet.wallet_index;
+                        clicked => { root.wallet_index = wallet.wallet_index; root.wallet_picked(wallet.wallet_index); }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Nominal pengeluaran"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                SakuInput { value <=> root.amount_text; placeholder: "Contoh: 125000"; numeric: true; }
+            }
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Catatan"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                SakuInput { value <=> root.note_text; placeholder: "Nama toko atau tujuan belanja"; }
+            }
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Kategori"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Makan"; selected: root.category_index == 0; clicked => { root.category_index = 0; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Jalan"; selected: root.category_index == 1; clicked => { root.category_index = 1; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Belanja"; selected: root.category_index == 2; clicked => { root.category_index = 2; } }
+                    SakuChip { horizontal-stretch: 1; font_size: 9px; label: "Lainnya"; selected: root.category_index == 7; clicked => { root.category_index = 7; } }
+                }
+            }
+            if (root.raw_text != ""): Text {
+                text: "Hasil baca: " + root.raw_text;
+                color: Theme.text_subtle;
+                font-size: 9px;
+                wrap: word-wrap;
+            }
+            SakuButton {
+                width: 100%;
+                height: 44px;
+                label: root.is_scanning ? "Sedang membaca struk…" : "Cek dan catat transaksi";
+                enabled: !root.is_scanning && root.amount_text != "";
                 clicked => { root.submit(); }
             }
         }

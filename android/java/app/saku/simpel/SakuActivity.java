@@ -1,6 +1,8 @@
 package app.saku.simpel;
 
 import android.app.NativeActivity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -11,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.view.View;
@@ -21,19 +24,34 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class SakuActivity extends NativeActivity {
     private static final int REQ_EXPORT_DOC = 9001;
     private static final int REQ_IMPORT_DOC = 9002;
     private static final int REQ_POST_NOTIF = 9003;
+    private static final int REQ_WALLET_IMAGE = 9004;
+    private static final int REQ_RECEIPT_IMAGE = 9005;
+    private static final int REQ_RECEIPT_CAMERA = 9006;
     private static final String PREFS_ACTIVITY = "saku_activity_ui";
     private static final String KEY_ASKED_POST_NOTIF = "asked_post_notif_once";
+    private static final String KEY_GIPHY_API_KEY = "giphy_api_key";
     private static final int MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+    private static final int MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+    private static final int MAX_CARD_GIF_BYTES = 5 * 1024 * 1024;
+    private static final int MAX_GIPHY_RESULT_BYTES = 1536 * 1024;
 
     private View mInputView;
     private Runnable mShowImeRunnable;
@@ -45,6 +63,7 @@ public class SakuActivity extends NativeActivity {
 
     private byte[] mPendingExportBytes;
     private String mPendingExportName = "saku-backup.json";
+    private String mPendingWalletImageId = "";
     private static WeakReference<SakuActivity> sInstance = new WeakReference<>(null);
 
     static {
@@ -60,6 +79,9 @@ public class SakuActivity extends NativeActivity {
     private static native void nativeOnDocumentStatus(boolean success, String message);
     private static native void nativeOnClipboardText(String text);
     private static native void nativeOnAutoDetectState(String snapshotJson);
+    private static native void nativeOnWalletImageSelected(String walletId, String path);
+    private static native void nativeOnReceiptImageSelected(String path);
+    private static native void nativeOnGiphySearchResults(String resultsJson, String status);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -411,9 +433,6 @@ public class SakuActivity extends NativeActivity {
         }
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
-            if (!imm.isActive(v)) {
-                imm.restartInput(v);
-            }
             boolean shown = imm.showSoftInput(v, 0);
             if (!shown) {
                 imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
@@ -475,6 +494,332 @@ public class SakuActivity extends NativeActivity {
                 safeDocumentStatus(false, "Tidak dapat membuka pemilih file.");
             }
         });
+    }
+
+    public void pickWalletCardImage(String walletId) {
+        runOnUiThread(() -> {
+            mPendingWalletImageId = walletId != null ? walletId : "";
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                        "image/jpeg", "image/png", "image/webp", "image/gif"
+                });
+                startActivityForResult(intent, REQ_WALLET_IMAGE);
+            } catch (Exception e) {
+                mPendingWalletImageId = "";
+            }
+        });
+    }
+
+    public void pickReceiptPhoto(String useCamera) {
+        runOnUiThread(() -> {
+            try {
+                if ("1".equals(useCamera)) {
+                    Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    Uri output = SakuCameraProvider.receiptUri(this);
+                    camera.putExtra(MediaStore.EXTRA_OUTPUT, output);
+                    camera.setClipData(ClipData.newRawUri("receipt", output));
+                    camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    if (camera.resolveActivity(getPackageManager()) != null) {
+                        startActivityForResult(camera, REQ_RECEIPT_CAMERA);
+                    } else {
+                        nativeOnReceiptImageSelected("");
+                    }
+                } else {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                            "image/jpeg", "image/png", "image/webp", "image/gif"
+                    });
+                    startActivityForResult(intent, REQ_RECEIPT_IMAGE);
+                }
+            } catch (Exception e) {
+                try {
+                    nativeOnReceiptImageSelected("");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        });
+    }
+
+    public String getGiphyApiKey() {
+        return getSharedPreferences(PREFS_ACTIVITY, MODE_PRIVATE)
+                .getString(KEY_GIPHY_API_KEY, "");
+    }
+
+    public void saveGiphyApiKey(String key) {
+        String clean = key != null ? key.trim() : "";
+        if (clean.length() > 160) {
+            clean = clean.substring(0, 160);
+        }
+        getSharedPreferences(PREFS_ACTIVITY, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_GIPHY_API_KEY, clean)
+                .apply();
+    }
+
+    public void searchGiphy(String query, String apiKey) {
+        String cleanQuery = query != null ? query.trim() : "";
+        String cleanKey = apiKey != null ? apiKey.trim() : "";
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                if (cleanQuery.isEmpty() || cleanKey.isEmpty()) {
+                    nativeOnGiphySearchResults("[]", "Kata kunci dan API key GIPHY perlu diisi.");
+                    return;
+                }
+                String endpoint = "https://api.giphy.com/v1/gifs/search?api_key="
+                        + URLEncoder.encode(cleanKey, StandardCharsets.UTF_8)
+                        + "&q=" + URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8)
+                        + "&limit=8&rating=g";
+                connection = (HttpURLConnection) new URL(endpoint).openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("Accept", "application/json");
+                int responseCode = connection.getResponseCode();
+                if (responseCode < 200 || responseCode >= 300) {
+                    nativeOnGiphySearchResults("[]", responseCode == 401 || responseCode == 403
+                            ? "API key GIPHY tidak valid atau belum aktif."
+                            : "GIPHY belum bisa dijangkau. Coba lagi nanti.");
+                    return;
+                }
+                String body = new String(readLimited(connection.getInputStream(), 1024 * 1024), StandardCharsets.UTF_8);
+                JSONArray data = new JSONObject(body).optJSONArray("data");
+                JSONArray results = new JSONArray();
+                if (data != null) {
+                    File gifDir = new File(getFilesDir(), "giphy");
+                    if (!gifDir.exists() && !gifDir.mkdirs()) {
+                        nativeOnGiphySearchResults("[]", "Folder GIF Saku tidak bisa dibuat.");
+                        return;
+                    }
+                    for (int i = 0; i < data.length() && results.length() < 6; i++) {
+                        JSONObject gif = data.optJSONObject(i);
+                        JSONObject images = gif != null ? gif.optJSONObject("images") : null;
+                        JSONObject fixedWidth = images != null ? images.optJSONObject("fixed_width") : null;
+                        if (fixedWidth == null && images != null) {
+                            fixedWidth = images.optJSONObject("fixed_width_downsampled");
+                        }
+                        String mediaUrl = fixedWidth != null ? fixedWidth.optString("url", "") : "";
+                        String localPath = downloadGiphyGif(mediaUrl, gifDir, i);
+                        if (localPath == null) {
+                            continue;
+                        }
+                        JSONObject result = new JSONObject();
+                        result.put("path", localPath);
+                        result.put("preview_path", localPath);
+                        results.put(result);
+                    }
+                }
+                nativeOnGiphySearchResults(results.toString(), "");
+            } catch (Exception e) {
+                try {
+                    nativeOnGiphySearchResults("[]", "Pencarian GIF gagal. Periksa koneksi dan API key GIPHY.");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }, "Saku-GIPHY-Search").start();
+    }
+
+    private String downloadGiphyGif(String mediaUrl, File outputDir, int index) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(mediaUrl);
+            String host = url.getHost();
+            boolean trustedHost = host.equals("giphy.com") || host.endsWith(".giphy.com")
+                    || host.equals("giphyusercontent.com") || host.endsWith(".giphyusercontent.com");
+            if (!"https".equalsIgnoreCase(url.getProtocol()) || !trustedHost) {
+                return null;
+            }
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(4500);
+            connection.setReadTimeout(5000);
+            File output = new File(outputDir, "giphy_" + System.currentTimeMillis() + "_" + index + ".gif");
+            try (InputStream input = connection.getInputStream(); OutputStream out = new FileOutputStream(output)) {
+                byte[] buffer = new byte[8192];
+                int total = 0;
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > MAX_GIPHY_RESULT_BYTES) {
+                        output.delete();
+                        return null;
+                    }
+                    out.write(buffer, 0, count);
+                }
+                if (total < 12) {
+                    output.delete();
+                    return null;
+                }
+            }
+            return output.getAbsolutePath();
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private byte[] readLimited(InputStream input, int maxBytes) throws Exception {
+        try (InputStream in = input; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                total += count;
+                if (total > maxBytes) {
+                    throw new Exception("response too large");
+                }
+                bytes.write(buffer, 0, count);
+            }
+            return bytes.toByteArray();
+        }
+    }
+
+    private String copyUriToPrivateFile(Uri uri, String folder, String prefix) throws Exception {
+        String mime = getContentResolver().getType(uri);
+        String extension = "image/webp".equals(mime) ? ".webp"
+                : "image/png".equals(mime) ? ".png"
+                : "image/gif".equals(mime) ? ".gif" : ".jpg";
+        File directory = new File(getFilesDir(), folder);
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new Exception("cannot create private folder");
+        }
+        File destination = new File(directory, prefix + System.currentTimeMillis() + extension);
+        try (InputStream input = getContentResolver().openInputStream(uri);
+                OutputStream output = new FileOutputStream(destination)) {
+            if (input == null) {
+                throw new Exception("cannot open image");
+            }
+            byte[] buffer = new byte[16384];
+            int total = 0;
+            int count;
+            int maxBytes = "card-art".equals(folder) && "image/gif".equals(mime)
+                    ? MAX_CARD_GIF_BYTES : MAX_IMAGE_BYTES;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > maxBytes) {
+                    destination.delete();
+                    throw new Exception("image too large");
+                }
+                output.write(buffer, 0, count);
+            }
+        } catch (Exception e) {
+            destination.delete();
+            throw e;
+        }
+        if ("card-art".equals(folder) && "image/gif".equals(mime)) {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(destination.getAbsolutePath(), bounds);
+            if (bounds.outWidth > 1600 || bounds.outHeight > 1600) {
+                destination.delete();
+                throw new Exception("gif dimensions too large");
+            }
+        }
+        if (!"image/gif".equals(mime)) {
+            File resized = downsampleImageIfNeeded(destination, "receipts".equals(folder) ? 1800 : 1200);
+            if (resized != null) {
+                return resized.getAbsolutePath();
+            }
+        }
+        return destination.getAbsolutePath();
+    }
+
+    private String copyFileToPrivateFile(File source, String folder, String prefix) throws Exception {
+        File directory = new File(getFilesDir(), folder);
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new Exception("cannot create private folder");
+        }
+        File destination = new File(directory, prefix + System.currentTimeMillis() + ".jpg");
+        try (InputStream input = new FileInputStream(source); OutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[16384];
+            int total = 0;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > MAX_IMAGE_BYTES) {
+                    destination.delete();
+                    throw new Exception("image too large");
+                }
+                output.write(buffer, 0, count);
+            }
+        }
+        File resized = downsampleImageIfNeeded(destination, 1800);
+        return resized != null ? resized.getAbsolutePath() : destination.getAbsolutePath();
+    }
+
+    private File downsampleImageIfNeeded(File source, int maxDimension) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(source.getAbsolutePath(), bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0
+                || (bounds.outWidth <= maxDimension && bounds.outHeight <= maxDimension)) {
+            return null;
+        }
+        int sample = 1;
+        while (bounds.outWidth / sample > maxDimension * 2
+                || bounds.outHeight / sample > maxDimension * 2) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bitmap = BitmapFactory.decodeFile(source.getAbsolutePath(), options);
+        if (bitmap == null) {
+            return null;
+        }
+        File resized = new File(source.getParentFile(), source.getName() + ".resized.jpg");
+        boolean saved = false;
+        try (OutputStream output = new FileOutputStream(resized)) {
+            saved = bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output);
+            output.flush();
+        } catch (Exception ignored) {
+        } finally {
+            bitmap.recycle();
+        }
+        if (!saved || !resized.exists() || resized.length() == 0) {
+            resized.delete();
+            return null;
+        }
+        source.delete();
+        return resized;
+    }
+
+    private void copyOcrAssets() throws Exception {
+        File directory = new File(getFilesDir(), "ocr");
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new Exception("cannot create OCR folder");
+        }
+        copyOcrAssetIfNeeded("text-detection.rten", new File(directory, "text-detection.rten"), 2_000_000L);
+        copyOcrAssetIfNeeded("text-recognition.rten", new File(directory, "text-recognition.rten"), 8_000_000L);
+    }
+
+    private void copyOcrAssetIfNeeded(String name, File destination, long minBytes) throws Exception {
+        if (destination.exists() && destination.length() >= minBytes) {
+            return;
+        }
+        File temp = new File(destination.getParentFile(), name + ".tmp");
+        try (InputStream input = getAssets().open("ocr/" + name); OutputStream output = new FileOutputStream(temp)) {
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+        }
+        if (!temp.renameTo(destination)) {
+            temp.delete();
+            throw new Exception("cannot install OCR model");
+        }
     }
 
     public void shareText(String title, String content) {
@@ -611,6 +956,57 @@ public class SakuActivity extends NativeActivity {
                 safeDocumentStatus(false, "Gagal membaca file backup dari penyimpanan.");
             } finally {
                 Arrays.fill(buf, (byte) 0);
+            }
+        } else if (requestCode == REQ_WALLET_IMAGE) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                mPendingWalletImageId = "";
+                return;
+            }
+            String walletId = mPendingWalletImageId;
+            mPendingWalletImageId = "";
+            try {
+                String path = copyUriToPrivateFile(data.getData(), "card-art", "card_");
+                nativeOnWalletImageSelected(walletId, path);
+            } catch (Exception e) {
+                try {
+                    nativeOnDocumentStatus(false, "Gambar terlalu besar atau tidak dapat dibaca.");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        } else if (requestCode == REQ_RECEIPT_IMAGE) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                return;
+            }
+            try {
+                String path = copyUriToPrivateFile(data.getData(), "receipts", "receipt_");
+                try {
+                    copyOcrAssets();
+                } catch (Exception ignored) {
+                }
+                nativeOnReceiptImageSelected(path);
+            } catch (Exception e) {
+                try {
+                    nativeOnReceiptImageSelected("");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        } else if (requestCode == REQ_RECEIPT_CAMERA) {
+            if (resultCode != RESULT_OK) {
+                return;
+            }
+            try {
+                String path = copyFileToPrivateFile(
+                        SakuCameraProvider.receiptFile(this), "receipts", "receipt_camera_");
+                try {
+                    copyOcrAssets();
+                } catch (Exception ignored) {
+                }
+                nativeOnReceiptImageSelected(path);
+            } catch (Exception e) {
+                try {
+                    nativeOnReceiptImageSelected("");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
             }
         }
     }

@@ -813,6 +813,19 @@ public final class SakuBankDetector {
             String targetApp,
             long amount,
             long postTimeMs) {
+        postSystemNotification(ctx, notifId, txId, txKind, sourceApp, targetApp, amount, postTimeMs, "");
+    }
+
+    private static void postSystemNotification(
+            Context ctx,
+            int notifId,
+            String txId,
+            String txKind,
+            String sourceApp,
+            String targetApp,
+            long amount,
+            long postTimeMs,
+            String transactionDetail) {
         if (ctx == null || !isPostNotificationsGranted(ctx)) {
             return;
         }
@@ -878,6 +891,15 @@ public final class SakuBankDetector {
                     .setOnlyAlertOnce(false)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setContentIntent(recordPi);
+
+            if (transactionDetail != null && !transactionDetail.trim().isEmpty()) {
+                String detail = transactionDetail.trim();
+                if (detail.length() > 180) {
+                    detail = detail.substring(0, 180) + "…";
+                }
+                builder.setStyle(new Notification.BigTextStyle()
+                        .bigText(body + "\nCatatan transaksi: " + detail));
+            }
 
             Bitmap large = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
             if (large != null) {
@@ -1040,7 +1062,8 @@ public final class SakuBankDetector {
                     txId, notifId, pkg, sourceApp, targetApp, walletIndex,
                     amount, txKind, cleanTitle, cleanBody, postTimeMs);
             prependAndSave(prefs, current, item);
-            postSystemNotification(ctx, notifId, txId, txKind, sourceApp, targetApp, amount, postTimeMs);
+            String transactionDetail = (cleanTitle + " · " + cleanBody).trim();
+            postSystemNotification(ctx, notifId, txId, txKind, sourceApp, targetApp, amount, postTimeMs, transactionDetail);
         } catch (Exception ignored) {
         }
 

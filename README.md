@@ -1,10 +1,21 @@
-# Saku — teman nabung (v0.8.0)
+# Saku — teman nabung (v0.9.0)
 
-Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
+Aplikasi keuangan pribadi yang **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView. Data tabungan dan pemindaian struk tetap di perangkat. Izin internet hanya dipakai saat kamu meminta pencarian GIF di GIPHY.
 
 ## Unduh APK Android
 
-- [Unduh Saku v0.8.0 untuk Android](https://github.com/BangSquid/Saku-teman-nabung/releases/latest/download/Saku-v0.8.0-android.apk) (Android 8.0+ / `arm64-v8a`).
+- [Lihat halaman Releases Saku](https://github.com/BangSquid/Saku-teman-nabung/releases). APK Android v0.9.0 akan tersedia di sana setelah paket rilis ditandatangani.
+
+## Pembaruan v0.9.0
+
+- **Kartu dompet di Beranda**: Dompet Tabungan terpisah dari dompet harian; tambah dompet biasa sampai tiga dompet total. Kartu menampilkan saldo dan pengeluaran bulan ini.
+- **Kustomisasi kartu**: pilih enam tema warna, gambar dari galeri, atau GIF. GIF yang sudah tersimpan di galeri dapat dipakai tanpa internet; pencarian GIPHY bersifat opsional, perlu API key beta gratis milik pengguna, dan menampilkan atribusi GIPHY.
+- **Scan struk atau screenshot**: pilih gambar atau ambil foto, baca saran nominal, toko, dan kategori secara lokal, lalu periksa dan ubah sebelum transaksi disimpan. Pemindaian tidak mengirim gambar ke internet.
+- **Ringkasan statistik**: lihat pengeluaran 7 hari dan bulan ini, kategori, dan filter per dompet.
+- **Catatan transaksi terdeteksi**: notifikasi transaksi bank/e-wallet menyertakan ringkasan agar mudah ditinjau sebelum dicatat atau diabaikan.
+- **Keyboard dan beranda**: hilangkan reset input keyboard berulang dan kembalikan scroll beranda ke atas saat tab Beranda dipilih lagi.
+- **Logo baru**: ikon bunga matahari-dompet dari Agil dipakai sebagai launcher dan identitas aplikasi.
+- Model OCR dilisensikan CC BY-SA 4.0; lihat [OCR-MODEL-LICENSE.md](OCR-MODEL-LICENSE.md). Saran OCR dapat keliru, jadi transaksi tidak disimpan otomatis.
 
 ## Pembaruan Utama v0.8.0
 
@@ -93,8 +104,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.8.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.9.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.8.0-android.apk
+adb install -r dist\Saku-v0.9.0-android.apk
 ```

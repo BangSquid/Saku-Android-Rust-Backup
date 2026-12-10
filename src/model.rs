@@ -77,6 +77,10 @@ pub struct WalletAccount {
     pub name: String,
     #[serde(default)]
     pub role: WalletRole,
+    #[serde(default)]
+    pub card_template: u8,
+    #[serde(default)]
+    pub card_image_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,12 +95,38 @@ pub struct WalletLedgerEntry {
     pub is_income: bool,
     #[serde(default)]
     pub note: String,
+    #[serde(default = "default_wallet_category")]
+    pub category: String,
     #[serde(default)]
     pub created_at: u64,
 }
 
 fn default_general_wallet_name() -> String {
     "Dompet Harian".to_owned()
+}
+
+fn default_wallet_category() -> String {
+    "Lainnya".to_owned()
+}
+
+fn sanitize_wallet_category(category: &str) -> String {
+    const CATEGORIES: [&str; 8] = [
+        "Makanan",
+        "Transportasi",
+        "Belanja",
+        "Tagihan",
+        "Kesehatan",
+        "Hiburan",
+        "Pendidikan",
+        "Lainnya",
+    ];
+    let category = sanitize_text(category, 20);
+    CATEGORIES
+        .iter()
+        .find(|known| known.eq_ignore_ascii_case(&category))
+        .copied()
+        .unwrap_or("Lainnya")
+        .to_owned()
 }
 
 fn default_savings_wallet_name() -> String {
@@ -380,11 +410,15 @@ impl Default for SavingsData {
                     id: 1,
                     name: default_savings_wallet_name(),
                     role: WalletRole::Savings,
+                    card_template: 0,
+                    card_image_path: String::new(),
                 },
                 WalletAccount {
                     id: 2,
                     name: default_general_wallet_name(),
                     role: WalletRole::General,
+                    card_template: 1,
+                    card_image_path: String::new(),
                 },
             ],
             wallet_entries: Vec::new(),
@@ -504,6 +538,8 @@ impl SavingsData {
                 next = next.saturating_add(1);
             }
             wallet.name = sanitize_text(&wallet.name, 24);
+            wallet.card_template %= 6;
+            wallet.card_image_path = sanitize_text(&wallet.card_image_path, 260);
             match wallet.role {
                 WalletRole::Savings if !has_savings_wallet => {
                     has_savings_wallet = true;
@@ -530,6 +566,8 @@ impl SavingsData {
                     id: next,
                     name: default_savings_wallet_name(),
                     role: WalletRole::Savings,
+                    card_template: 0,
+                    card_image_path: String::new(),
                 },
             );
             seen_wallet_ids.insert(next);
@@ -544,6 +582,8 @@ impl SavingsData {
                 id: next,
                 name: default_general_wallet_name(),
                 role: WalletRole::General,
+                card_template: 1,
+                card_image_path: String::new(),
             });
             seen_wallet_ids.insert(next);
             next = next.saturating_add(1);
@@ -570,6 +610,7 @@ impl SavingsData {
             }
             entry.amount = entry.amount.min(MAX_RUPIAH);
             entry.note = sanitize_text(&entry.note, 80);
+            entry.category = sanitize_wallet_category(&entry.category);
             if !general_wallet_ids.contains(&entry.wallet_id) {
                 entry.wallet_id = fallback_wallet_id;
             }
@@ -2024,6 +2065,8 @@ pub fn add_wallet_account(data: &mut SavingsData, name: &str) -> Result<u64, Str
         id,
         name: clean_name,
         role: WalletRole::General,
+        card_template: 2,
+        card_image_path: String::new(),
     });
     Ok(id)
 }
@@ -2034,6 +2077,7 @@ pub fn record_wallet_entry(
     amount: u64,
     is_income: bool,
     note: &str,
+    category: &str,
     now: u64,
 ) -> Result<(), String> {
     if amount == 0 || amount > MAX_RUPIAH {
@@ -2054,6 +2098,7 @@ pub fn record_wallet_entry(
         amount,
         is_income,
         note: sanitize_text(note, 80),
+        category: sanitize_wallet_category(category),
         created_at: now,
     });
     Ok(())

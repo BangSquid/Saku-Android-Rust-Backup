@@ -90,6 +90,24 @@ export struct WalletAccountItem {
     name: string,
     amount_text: string,
     is_savings: bool,
+    card_template: int,
+    card_image: image,
+    has_card_image: bool,
+    expense_text: string,
+    target_text: string,
+    progress_percent: int,
+}
+
+export struct CategoryStatItem {
+    label: string,
+    amount_text: string,
+    percent: int,
+    category_index: int,
+}
+
+export struct GifSearchItem {
+    path: string,
+    preview: image,
 }
 
 export struct BackupItem {
