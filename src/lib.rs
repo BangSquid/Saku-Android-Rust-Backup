@@ -748,6 +748,56 @@ fn wallet_category_index(category: &str) -> i32 {
         .unwrap_or(7) as i32
 }
 
+fn prune_unselected_giphy_cache(rt: &AppRuntime) {
+    let Some(files_dir) = rt.export_dir.parent() else {
+        return;
+    };
+    let gif_dir = files_dir.join("giphy");
+    let retained_paths = rt
+        .store
+        .data
+        .wallet_accounts
+        .iter()
+        .filter_map(|wallet| {
+            let path = PathBuf::from(&wallet.card_image_path);
+            path.starts_with(&gif_dir).then_some(path)
+        })
+        .collect::<Vec<_>>();
+    let Ok(entries) = std::fs::read_dir(&gif_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.starts_with(&gif_dir)
+            && !retained_paths.iter().any(|retained| retained == &path)
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn remove_orphan_card_art(rt: &AppRuntime, old_path: &str) {
+    if old_path.is_empty() {
+        return;
+    }
+    let Some(files_dir) = rt.export_dir.parent() else {
+        return;
+    };
+    let path = PathBuf::from(old_path);
+    if !path.starts_with(files_dir.join("card-art"))
+        || rt
+            .store
+            .data
+            .wallet_accounts
+            .iter()
+            .any(|wallet| wallet.card_image_path == old_path)
+    {
+        return;
+    }
+    let _ = std::fs::remove_file(path);
+}
+
 fn guess_wallet_category(text: &str) -> i32 {
     let lower = text.to_lowercase();
     if [
@@ -2674,6 +2724,14 @@ fn run_app(
                     return;
                 };
                 let snapshot = state.store.data.clone();
+                let old_path = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter()
+                    .find(|wallet| wallet.id == wallet_id)
+                    .map(|wallet| wallet.card_image_path.clone())
+                    .unwrap_or_default();
                 if let Some(wallet) = state
                     .store
                     .data
@@ -2689,6 +2747,7 @@ fn run_app(
                     Err("Template kartu belum tersimpan. Coba lagi ya.".to_owned())
                 } else {
                     state.wallet_card_images.remove(&wallet_id);
+                    remove_orphan_card_art(&state, &old_path);
                     Ok(())
                 }
             };
@@ -2742,6 +2801,14 @@ fn run_app(
                     return;
                 };
                 let snapshot = state.store.data.clone();
+                let old_path = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .iter()
+                    .find(|wallet| wallet.id == wallet_id)
+                    .map(|wallet| wallet.card_image_path.clone())
+                    .unwrap_or_default();
                 if let Some(wallet) = state
                     .store
                     .data
@@ -2756,6 +2823,7 @@ fn run_app(
                     Err("Gambar kartu belum bisa dihapus. Coba lagi ya.".to_owned())
                 } else {
                     state.wallet_card_images.remove(&wallet_id);
+                    remove_orphan_card_art(&state, &old_path);
                     Ok(())
                 }
             };
@@ -2772,6 +2840,7 @@ fn run_app(
     {
         let search_giphy = platform.search_giphy.clone();
         let get_giphy_key = platform.get_giphy_key.clone();
+        let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
         ui.on_search_wallet_gif(move |query| {
             let Some(ui) = weak.upgrade() else { return };
@@ -2794,6 +2863,8 @@ fn run_app(
                 );
                 return;
             };
+            prune_unselected_giphy_cache(&rt.borrow());
+            ui.set_wallet_gif_results(ModelRc::new(VecModel::from(Vec::<GifSearchItem>::new())));
             ui.set_wallet_gif_status("Mencari GIF…".into());
             search(&query, &key);
         });
@@ -2805,11 +2876,35 @@ fn run_app(
         ui.on_choose_wallet_gif(move |path| {
             let Some(ui) = weak.upgrade() else { return };
             let wallet_index = ui.get_card_customize_wallet_index().max(0) as usize;
-            let Some(image) = slint::Image::load_from_path(&PathBuf::from(path.as_str())).ok()
-            else {
+            let source_path = PathBuf::from(path.as_str());
+            let Some(files_dir) = rt.borrow().export_dir.parent().map(PathBuf::from) else {
+                ui.set_wallet_gif_status("Folder privat Saku tidak tersedia.".into());
+                return;
+            };
+            if !source_path.starts_with(files_dir.join("giphy")) {
+                ui.set_wallet_gif_status("GIF hasil pencarian tidak tersimpan di folder privat Saku.".into());
+                return;
+            }
+            let card_art_dir = files_dir.join("card-art");
+            if let Err(error) = std::fs::create_dir_all(&card_art_dir) {
+                ui.set_wallet_gif_status(format!("Folder kartu tidak bisa dibuat: {error}").into());
+                return;
+            }
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let saved_path = card_art_dir.join(format!("giphy_{wallet_index}_{unique}.gif"));
+            if std::fs::copy(&source_path, &saved_path).is_err() {
+                ui.set_wallet_gif_status("GIF belum bisa disimpan ke kartu. Coba lagi ya.".into());
+                return;
+            }
+            let Some(image) = slint::Image::load_from_path(&saved_path).ok() else {
+                let _ = std::fs::remove_file(&saved_path);
                 ui.set_wallet_gif_status("GIF tidak bisa dibuka. Pilih GIF lain ya.".into());
                 return;
             };
+            let saved_path_text = saved_path.to_string_lossy().to_string();
             let result = {
                 let mut state = rt.borrow_mut();
                 let Some(wallet_id) = state
@@ -2819,23 +2914,31 @@ fn run_app(
                     .get(wallet_index)
                     .map(|wallet| wallet.id)
                 else {
+                    let _ = std::fs::remove_file(&saved_path);
                     return;
                 };
                 let snapshot = state.store.data.clone();
-                if let Some(wallet) = state
+                let old_path = if let Some(wallet) = state
                     .store
                     .data
                     .wallet_accounts
                     .iter_mut()
                     .find(|wallet| wallet.id == wallet_id)
                 {
-                    wallet.card_image_path = path.to_string();
-                }
+                    let old_path = wallet.card_image_path.clone();
+                    wallet.card_image_path = saved_path_text.clone();
+                    old_path
+                } else {
+                    let _ = std::fs::remove_file(&saved_path);
+                    return;
+                };
                 if state.store.save().is_err() {
                     state.store.data = snapshot;
+                    let _ = std::fs::remove_file(&saved_path);
                     Err("GIF belum tersimpan di kartu. Coba lagi ya.".to_owned())
                 } else {
                     state.wallet_card_images.insert(wallet_id, image);
+                    remove_orphan_card_art(&state, &old_path);
                     Ok(())
                 }
             };
@@ -2886,6 +2989,7 @@ fn run_app(
             ui.set_receipt_amount("".into());
             ui.set_receipt_note("".into());
             ui.set_receipt_category_index(7);
+            ui.set_receipt_is_scanning(false);
             ui.set_receipt_has_preview(false);
             ui.set_receipt_scan_text("".into());
             ui.set_receipt_scan_status("Pilih foto struk atau ambil gambar.".into());
@@ -3021,12 +3125,15 @@ fn run_app(
                 else {
                     return;
                 };
+                let old_path = wallet.card_image_path.clone();
                 wallet.card_image_path = path.to_string_lossy().to_string();
                 if state.store.save().is_err() {
                     state.store.data = snapshot;
+                    let _ = std::fs::remove_file(&path);
                     Err("Gambar belum tersimpan ke kartu dompet.".to_owned())
                 } else {
                     state.wallet_card_images.insert(wallet_id, image);
+                    remove_orphan_card_art(&state, &old_path);
                     Ok(())
                 }
             };
@@ -3045,19 +3152,33 @@ fn run_app(
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
-        ui.on_android_receipt_image_selected(move |path_text| {
+        let scan_sequence = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let scan_sequence_for_callback = std::sync::Arc::clone(&scan_sequence);
+        ui.on_android_receipt_image_selected(move |path_text, preview_path_text| {
             let Some(ui) = weak.upgrade() else { return };
+            let sequence = scan_sequence_for_callback
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .wrapping_add(1);
             if path_text.is_empty() {
                 ui.set_receipt_is_scanning(false);
                 ui.set_receipt_scan_status("Foto belum diterima. Coba pilih gambar atau ambil foto lagi.".into());
                 return;
             }
             let image_path = PathBuf::from(path_text.as_str());
+            let preview_path = if preview_path_text.is_empty() {
+                image_path.clone()
+            } else {
+                PathBuf::from(preview_path_text.as_str())
+            };
             let path_is_private_receipt = rt
                 .borrow()
                 .export_dir
                 .parent()
-                .is_some_and(|root| image_path.starts_with(root.join("receipts")));
+                .is_some_and(|root| {
+                    let receipts_dir = root.join("receipts");
+                    image_path.starts_with(&receipts_dir)
+                        && preview_path.starts_with(receipts_dir)
+                });
             if !path_is_private_receipt {
                 ui.set_receipt_is_scanning(false);
                 ui.set_receipt_scan_status(
@@ -3065,15 +3186,25 @@ fn run_app(
                 );
                 return;
             }
-            let preview = slint::Image::load_from_path(&image_path).unwrap_or_default();
+            ui.set_receipt_has_preview(false);
+            ui.set_receipt_scan_text("".into());
+            ui.set_receipt_amount("".into());
+            ui.set_receipt_note("".into());
+            let preview = slint::Image::load_from_path(&preview_path).unwrap_or_default();
             ui.set_receipt_preview(preview);
             ui.set_receipt_has_preview(true);
             ui.set_receipt_is_scanning(true);
-            ui.set_receipt_scan_status("Membaca teks struk di perangkat…".into());
+            ui.set_receipt_scan_status("Menyiapkan foto dan membaca teks di perangkat…".into());
             let weak = ui.as_weak();
+            let result_sequence = std::sync::Arc::clone(&scan_sequence_for_callback);
             std::thread::spawn(move || {
                 let result = scan_receipt_image(&image_path);
+                let _ = std::fs::remove_file(&image_path);
+                let _ = std::fs::remove_file(&preview_path);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if result_sequence.load(std::sync::atomic::Ordering::Relaxed) != sequence {
+                        return;
+                    }
                     ui.set_receipt_is_scanning(false);
                     match result {
                         Ok((amount, note, category_index, raw_text)) => {
@@ -5633,15 +5764,20 @@ pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnReceiptImageSel
     mut env: jni::EnvUnowned<'local>,
     _cls: jni::objects::JClass<'local>,
     path: jni::objects::JString<'local>,
+    preview_path: jni::objects::JString<'local>,
 ) {
-    let path = env
-        .with_env(|env| -> jni::errors::Result<String> { path.try_to_string(env) })
+    let paths = env
+        .with_env(|env| -> jni::errors::Result<(String, String)> {
+            Ok((path.try_to_string(env)?, preview_path.try_to_string(env)?))
+        })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
     if let Ok(guard) = ANDROID_UI.lock()
         && let Some(weak) = guard.as_ref()
     {
+        let path = paths.0;
+        let preview_path = paths.1;
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            ui.invoke_android_receipt_image_selected(path.into());
+            ui.invoke_android_receipt_image_selected(path.into(), preview_path.into());
         });
     }
 }

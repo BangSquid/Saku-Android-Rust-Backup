@@ -80,7 +80,7 @@ public class SakuActivity extends NativeActivity {
     private static native void nativeOnClipboardText(String text);
     private static native void nativeOnAutoDetectState(String snapshotJson);
     private static native void nativeOnWalletImageSelected(String walletId, String path);
-    private static native void nativeOnReceiptImageSelected(String path);
+    private static native void nativeOnReceiptImageSelected(String path, String previewPath);
     private static native void nativeOnGiphySearchResults(String resultsJson, String status);
 
     @Override
@@ -525,7 +525,7 @@ public class SakuActivity extends NativeActivity {
                     if (camera.resolveActivity(getPackageManager()) != null) {
                         startActivityForResult(camera, REQ_RECEIPT_CAMERA);
                     } else {
-                        nativeOnReceiptImageSelected("");
+                        nativeOnReceiptImageSelected("", "");
                     }
                 } else {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -538,7 +538,7 @@ public class SakuActivity extends NativeActivity {
                 }
             } catch (Exception e) {
                 try {
-                    nativeOnReceiptImageSelected("");
+                    nativeOnReceiptImageSelected("", "");
                 } catch (UnsatisfiedLinkError ignored) {
                 }
             }
@@ -596,7 +596,7 @@ public class SakuActivity extends NativeActivity {
                         nativeOnGiphySearchResults("[]", "Folder GIF Saku tidak bisa dibuat.");
                         return;
                     }
-                    for (int i = 0; i < data.length() && results.length() < 6; i++) {
+                    for (int i = 0; i < data.length() && results.length() < 4; i++) {
                         JSONObject gif = data.optJSONObject(i);
                         JSONObject images = gif != null ? gif.optJSONObject("images") : null;
                         JSONObject fixedWidth = images != null ? images.optJSONObject("fixed_width") : null;
@@ -608,9 +608,10 @@ public class SakuActivity extends NativeActivity {
                         if (localPath == null) {
                             continue;
                         }
+                        String previewPath = createGiphyStillPreview(new File(localPath), gifDir, i);
                         JSONObject result = new JSONObject();
                         result.put("path", localPath);
-                        result.put("preview_path", localPath);
+                        result.put("preview_path", previewPath != null ? previewPath : localPath);
                         results.put(result);
                     }
                 }
@@ -669,6 +670,40 @@ public class SakuActivity extends NativeActivity {
         }
     }
 
+    private String createGiphyStillPreview(File gifFile, File outputDir, int index) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(gifFile.getAbsolutePath(), bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null;
+        }
+        int sample = 1;
+        while (bounds.outWidth / sample > 320 || bounds.outHeight / sample > 320) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bitmap = BitmapFactory.decodeFile(gifFile.getAbsolutePath(), options);
+        if (bitmap == null) {
+            return null;
+        }
+        File preview = new File(outputDir, gifFile.getName() + ".preview.jpg");
+        boolean saved = false;
+        try (OutputStream output = new FileOutputStream(preview)) {
+            saved = bitmap.compress(Bitmap.CompressFormat.JPEG, 78, output);
+            output.flush();
+        } catch (Exception ignored) {
+        } finally {
+            bitmap.recycle();
+        }
+        if (!saved || !preview.exists() || preview.length() == 0) {
+            preview.delete();
+            return null;
+        }
+        return preview.getAbsolutePath();
+    }
+
     private byte[] readLimited(InputStream input, int maxBytes) throws Exception {
         try (InputStream in = input; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
@@ -717,7 +752,12 @@ public class SakuActivity extends NativeActivity {
             destination.delete();
             throw e;
         }
-        if ("card-art".equals(folder) && "image/gif".equals(mime)) {
+        boolean isGif = "image/gif".equalsIgnoreCase(mime) || hasGifSignature(destination);
+        if ("card-art".equals(folder) && isGif) {
+            if (destination.length() > MAX_CARD_GIF_BYTES) {
+                destination.delete();
+                throw new Exception("gif too large");
+            }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(destination.getAbsolutePath(), bounds);
@@ -726,13 +766,35 @@ public class SakuActivity extends NativeActivity {
                 throw new Exception("gif dimensions too large");
             }
         }
-        if (!"image/gif".equals(mime)) {
+        if (isGif && !destination.getName().toLowerCase().endsWith(".gif")) {
+            File gifDestination = new File(directory, prefix + System.currentTimeMillis() + ".gif");
+            if (!destination.renameTo(gifDestination)) {
+                destination.delete();
+                throw new Exception("cannot preserve gif format");
+            }
+            destination = gifDestination;
+        }
+        if (!isGif) {
             File resized = downsampleImageIfNeeded(destination, "receipts".equals(folder) ? 1800 : 1200);
             if (resized != null) {
                 return resized.getAbsolutePath();
             }
         }
         return destination.getAbsolutePath();
+    }
+
+    private boolean hasGifSignature(File source) {
+        byte[] signature = new byte[6];
+        try (InputStream input = new FileInputStream(source)) {
+            if (input.read(signature) != signature.length) {
+                return false;
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
+        return signature[0] == 'G' && signature[1] == 'I' && signature[2] == 'F'
+                && signature[3] == '8' && (signature[4] == '7' || signature[4] == '9')
+                && signature[5] == 'a';
     }
 
     private String copyFileToPrivateFile(File source, String folder, String prefix) throws Exception {
@@ -820,6 +882,93 @@ public class SakuActivity extends NativeActivity {
             temp.delete();
             throw new Exception("cannot install OCR model");
         }
+    }
+
+    private void importWalletImageAsync(Uri uri, String walletId) {
+        new Thread(() -> {
+            try {
+                String path = copyUriToPrivateFile(uri, "card-art", "card_");
+                nativeOnWalletImageSelected(walletId, path);
+            } catch (Exception e) {
+                try {
+                    nativeOnDocumentStatus(false, "Gambar terlalu besar atau tidak dapat dibaca.");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        }, "Saku-Card-Image-Import").start();
+    }
+
+    private void importReceiptImageAsync(Uri uri) {
+        new Thread(() -> {
+            try {
+                String path = copyUriToPrivateFile(uri, "receipts", "receipt_");
+                String previewPath = createReceiptPreview(path);
+                try {
+                    copyOcrAssets();
+                } catch (Exception ignored) {
+                }
+                nativeOnReceiptImageSelected(path, previewPath != null ? previewPath : path);
+            } catch (Exception e) {
+                try {
+                    nativeOnReceiptImageSelected("", "");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        }, "Saku-Receipt-Import").start();
+    }
+
+    private void importCameraReceiptAsync(File cameraFile) {
+        new Thread(() -> {
+            try {
+                String path = copyFileToPrivateFile(cameraFile, "receipts", "receipt_camera_");
+                String previewPath = createReceiptPreview(path);
+                try {
+                    copyOcrAssets();
+                } catch (Exception ignored) {
+                }
+                nativeOnReceiptImageSelected(path, previewPath != null ? previewPath : path);
+            } catch (Exception e) {
+                try {
+                    nativeOnReceiptImageSelected("", "");
+                } catch (UnsatisfiedLinkError ignored) {
+                }
+            }
+        }, "Saku-Camera-Receipt-Import").start();
+    }
+
+    private String createReceiptPreview(String sourcePath) {
+        File source = new File(sourcePath);
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(source.getAbsolutePath(), bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null;
+        }
+        int sample = 1;
+        while (bounds.outWidth / sample > 720 || bounds.outHeight / sample > 720) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bitmap = BitmapFactory.decodeFile(source.getAbsolutePath(), options);
+        if (bitmap == null) {
+            return null;
+        }
+        File preview = new File(source.getParentFile(), source.getName() + ".preview.jpg");
+        boolean saved = false;
+        try (OutputStream output = new FileOutputStream(preview)) {
+            saved = bitmap.compress(Bitmap.CompressFormat.JPEG, 78, output);
+            output.flush();
+        } catch (Exception ignored) {
+        } finally {
+            bitmap.recycle();
+        }
+        if (!saved || !preview.exists() || preview.length() == 0) {
+            preview.delete();
+            return null;
+        }
+        return preview.getAbsolutePath();
     }
 
     public void shareText(String title, String content) {
@@ -964,50 +1113,25 @@ public class SakuActivity extends NativeActivity {
             }
             String walletId = mPendingWalletImageId;
             mPendingWalletImageId = "";
-            try {
-                String path = copyUriToPrivateFile(data.getData(), "card-art", "card_");
-                nativeOnWalletImageSelected(walletId, path);
-            } catch (Exception e) {
-                try {
-                    nativeOnDocumentStatus(false, "Gambar terlalu besar atau tidak dapat dibaca.");
-                } catch (UnsatisfiedLinkError ignored) {
-                }
-            }
+            importWalletImageAsync(data.getData(), walletId);
         } else if (requestCode == REQ_RECEIPT_IMAGE) {
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {
-                return;
-            }
-            try {
-                String path = copyUriToPrivateFile(data.getData(), "receipts", "receipt_");
                 try {
-                    copyOcrAssets();
-                } catch (Exception ignored) {
-                }
-                nativeOnReceiptImageSelected(path);
-            } catch (Exception e) {
-                try {
-                    nativeOnReceiptImageSelected("");
+                    nativeOnReceiptImageSelected("", "");
                 } catch (UnsatisfiedLinkError ignored) {
                 }
+                return;
             }
+            importReceiptImageAsync(data.getData());
         } else if (requestCode == REQ_RECEIPT_CAMERA) {
             if (resultCode != RESULT_OK) {
-                return;
-            }
-            try {
-                String path = copyFileToPrivateFile(
-                        SakuCameraProvider.receiptFile(this), "receipts", "receipt_camera_");
                 try {
-                    copyOcrAssets();
-                } catch (Exception ignored) {
-                }
-                nativeOnReceiptImageSelected(path);
-            } catch (Exception e) {
-                try {
-                    nativeOnReceiptImageSelected("");
+                    nativeOnReceiptImageSelected("", "");
                 } catch (UnsatisfiedLinkError ignored) {
                 }
+                return;
             }
+            importCameraReceiptAsync(SakuCameraProvider.receiptFile(this));
         }
     }
 }
