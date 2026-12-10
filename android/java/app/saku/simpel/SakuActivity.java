@@ -571,6 +571,10 @@ public class SakuActivity extends NativeActivity {
                     nativeOnGiphySearchResults("[]", "Kata kunci dan API key GIPHY perlu diisi.");
                     return;
                 }
+                if (cleanQuery.codePointCount(0, cleanQuery.length()) > 50) {
+                    nativeOnGiphySearchResults("[]", "Kata kunci GIF maksimal 50 karakter.");
+                    return;
+                }
                 String endpoint = "https://api.giphy.com/v1/gifs/search?api_key="
                         + URLEncoder.encode(cleanKey, StandardCharsets.UTF_8)
                         + "&q=" + URLEncoder.encode(cleanQuery, StandardCharsets.UTF_8)
@@ -584,7 +588,9 @@ public class SakuActivity extends NativeActivity {
                 if (responseCode < 200 || responseCode >= 300) {
                     nativeOnGiphySearchResults("[]", responseCode == 401 || responseCode == 403
                             ? "API key GIPHY tidak valid atau belum aktif."
-                            : "GIPHY belum bisa dijangkau. Coba lagi nanti.");
+                            : (responseCode == 414
+                                    ? "Kata kunci GIF maksimal 50 karakter."
+                                    : "GIPHY belum bisa dijangkau. Coba lagi nanti."));
                     return;
                 }
                 String body = new String(readLimited(connection.getInputStream(), 1024 * 1024), StandardCharsets.UTF_8);
