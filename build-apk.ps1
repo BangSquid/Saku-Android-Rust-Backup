@@ -33,6 +33,13 @@ if (-not $env:JDK_JAVAC_OPTIONS) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot "dist") | Out-Null
+$versionLine = Get-Content (Join-Path $PSScriptRoot "Cargo.toml") |
+    Where-Object { $_ -match '^version\s*=\s*"([^\"]+)"' } |
+    Select-Object -First 1
+if (-not $versionLine -or $versionLine -notmatch '^version\s*=\s*"([^\"]+)"') {
+    throw "Tidak dapat membaca versi aplikasi dari Cargo.toml."
+}
+$appVersion = $Matches[1]
 
 if ($DebugBuild) {
     Write-Host "Building debug APK..."
@@ -41,7 +48,7 @@ if ($DebugBuild) {
     cargo apk2 build --lib --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $srcApk = Join-Path $TargetDir "debug\apk\saku.apk"
-    $outApk = Join-Path $PSScriptRoot "dist\Saku-v0.7.2-debug.apk"
+    $outApk = Join-Path $PSScriptRoot "dist\Saku-v$appVersion-debug.apk"
     Copy-Item -Force $srcApk $outApk
     Write-Host "Debug APK written to: $outApk"
     exit 0
@@ -94,7 +101,7 @@ if ((Test-Path $soPath) -and (Test-Path $llvmNm)) {
 }
 
 $srcApk = Join-Path $TargetDir "release\apk\saku.apk"
-$outApk = Join-Path $PSScriptRoot "dist\Saku-v0.7.2-android.apk"
+$outApk = Join-Path $PSScriptRoot "dist\Saku-v$appVersion-android.apk"
 Copy-Item -Force $srcApk $outApk
 
 $apksigner = Join-Path $SdkRoot "build-tools\35.0.1\apksigner.bat"

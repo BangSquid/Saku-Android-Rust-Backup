@@ -85,6 +85,13 @@ export struct WalletStatItem {
     wallet_index: int,
 }
 
+export struct WalletAccountItem {
+    wallet_index: int,
+    name: string,
+    amount_text: string,
+    is_savings: bool,
+}
+
 export struct BackupItem {
     filename: string,
     label: string,
@@ -120,7 +127,7 @@ export global Theme {
     // 0: Mentari (Cream/Honey), 1: Matcha (Sage/Mint), 2: Sakura (Blush/Berry), 3: Langit (Cloud/Sky)
     in-out property <int> palette_index: 0;
     // 0: Hemat (Low-End / Off), 1: Ringan (Smooth Essential), 2: Penuh (60 FPS Full)
-    in-out property <int> anim_tier: 2;
+    in-out property <int> anim_tier: 1;
     in-out property <bool> animations_enabled: true;
     out property <bool> rich_animations: root.anim_tier >= 2;
 

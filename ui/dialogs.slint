@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, GoalChoice, BankAppItem } from "theme.slint";
+import { Theme, GoalChoice, BankAppItem, WalletAccountItem } from "theme.slint";
 import { GoalCategoryIcon, SakuButton, SakuChip, SakuInput, SakuSwitch } from "components.slint";
 
 component WalletPickerRow inherits VerticalLayout {
@@ -1154,7 +1154,7 @@ export component PinLockOverlay inherits Rectangle {
                     y: 11px;
                     width: 46px;
                     height: 46px;
-                    source: @image-url("assets/saku-sunflower.svg");
+                    source: @image-url("assets/saku-logo.png");
                     image-fit: contain;
                 }
             }
@@ -2027,6 +2027,178 @@ export component AutoDetectDialog inherits ModalBackdrop {
                     mouse-cursor: pointer;
                     clicked => { root.show_troubleshoot = !root.show_troubleshoot; }
                 }
+            }
+        }
+    }
+}
+
+export component WalletCreateDialog inherits ModalBackdrop {
+    in-out property <string> name_text: "";
+    in property <string> error_text: "";
+    callback submit();
+
+    ScrollView {
+        height: min(content.preferred-height, max(180px, root.height - root.top_inset - root.bottom_inset - 36px));
+        width: 100%;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            ModalHeader {
+                title: "Tambah Dompet";
+                subtitle: "Pisahkan saldo harian dari tabunganmu";
+                close => { root.close(); }
+            }
+
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Nama dompet"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                SakuInput {
+                    value <=> root.name_text;
+                    placeholder: "Contoh: Uang Jajan";
+                    accepted => { root.submit(); }
+                }
+            }
+
+            Text {
+                text: "Dompet biasa bisa ditambah sampai 3 dompet termasuk Dompet Tabungan.";
+                color: Theme.text_muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            if (root.error_text != ""): Text {
+                text: root.error_text;
+                color: Theme.expense_text;
+                font-size: 11px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+
+            SakuButton {
+                width: 100%;
+                height: 44px;
+                label: "Simpan Dompet";
+                bg: Theme.primary_btn;
+                bg_pressed: Theme.primary_btn_pressed;
+                shadow_color: Theme.primary_btn_shadow;
+                text_color: Theme.primary_btn_text;
+                clicked => { root.submit(); }
+            }
+        }
+    }
+}
+
+export component WalletEntryDialog inherits ModalBackdrop {
+    in property <[WalletAccountItem]> wallets: [];
+    in-out property <int> wallet_index: 1;
+    in-out property <string> amount_text: "";
+    in-out property <string> note_text: "";
+    in property <string> error_text: "";
+    in property <bool> is_income: false;
+    in property <bool> is_detected: false;
+    callback wallet_picked(int);
+    callback amount_edited(string);
+    callback submit();
+    callback ignore_detected();
+
+    ScrollView {
+        height: min(content.preferred-height, max(220px, root.height - root.top_inset - root.bottom_inset - 36px));
+        width: 100%;
+        content := VerticalLayout {
+            padding: 18px;
+            spacing: 11px;
+
+            ModalHeader {
+                title: root.is_income ? "Tambah Saldo Dompet" : "Catat Pengeluaran";
+                subtitle: root.is_detected ? "Transaksi bank terdeteksi · cek sebelum dicatat" : "Saldo dompet biasa, terpisah dari target tabungan";
+                close => { root.close(); }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Simpan di dompet"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for wallet in root.wallets: SakuChip {
+                        visible: !wallet.is_savings;
+                        horizontal-stretch: 1;
+                        font_size: 10px;
+                        label: wallet.name;
+                        selected: root.wallet_index == wallet.wallet_index;
+                        clicked => {
+                            root.wallet_index = wallet.wallet_index;
+                            root.wallet_picked(wallet.wallet_index);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Nominal"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                SakuInput {
+                    value <=> root.amount_text;
+                    placeholder: "Contoh: 25000";
+                    numeric: true;
+                    accepted => { root.submit(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 5px;
+                Text { text: "Catatan"; color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                SakuInput {
+                    value <=> root.note_text;
+                    placeholder: root.is_detected ? "Nama transaksi" : "Contoh: Uang jajan";
+                    accepted => { root.submit(); }
+                }
+            }
+
+            if (root.error_text != ""): Text {
+                text: root.error_text;
+                color: Theme.expense_text;
+                font-size: 11px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                visible: root.is_detected;
+                spacing: 8px;
+                SakuButton {
+                    horizontal-stretch: 1;
+                    height: 42px;
+                    font_size: 11px;
+                    label: "Abaikan";
+                    bg: Theme.surface;
+                    bg_pressed: Theme.surface_warm;
+                    shadow_color: Theme.shadow_card;
+                    text_color: Theme.text_muted;
+                    clicked => { root.ignore_detected(); }
+                }
+                SakuButton {
+                    horizontal-stretch: 1;
+                    height: 42px;
+                    font_size: 11px;
+                    label: "Catat Pengeluaran";
+                    bg: Theme.primary_btn;
+                    bg_pressed: Theme.primary_btn_pressed;
+                    shadow_color: Theme.primary_btn_shadow;
+                    text_color: Theme.primary_btn_text;
+                    clicked => { root.submit(); }
+                }
+            }
+            SakuButton {
+                visible: !root.is_detected;
+                width: 100%;
+                height: 44px;
+                label: root.is_income ? "Tambah Saldo" : "Catat Pengeluaran";
+                bg: root.is_income ? Theme.primary_btn : Theme.expense_text;
+                bg_pressed: root.is_income ? Theme.primary_btn_pressed : Theme.expense_bg;
+                shadow_color: root.is_income ? Theme.primary_btn_shadow : Theme.expense_bg;
+                text_color: root.is_income ? Theme.primary_btn_text : #ffffff;
+                clicked => { root.submit(); }
             }
         }
     }

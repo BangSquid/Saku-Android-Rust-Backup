@@ -20,6 +20,7 @@ pub const CATEGORY_ICONS: [&str; 12] = [
 
 pub const MAX_RUPIAH: u64 = 1_000_000_000_000_000;
 pub const MAX_BACKUP_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_APP_WALLETS: usize = 3;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +59,48 @@ impl WalletKind {
             Self::Investment => 3,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalletRole {
+    Savings,
+    #[default]
+    General,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WalletAccount {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default = "default_general_wallet_name")]
+    pub name: String,
+    #[serde(default)]
+    pub role: WalletRole,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WalletLedgerEntry {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub wallet_id: u64,
+    #[serde(default)]
+    pub amount: u64,
+    #[serde(default)]
+    pub is_income: bool,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+fn default_general_wallet_name() -> String {
+    "Dompet Harian".to_owned()
+}
+
+fn default_savings_wallet_name() -> String {
+    "Dompet Tabungan".to_owned()
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +344,10 @@ pub struct SavingsData {
     #[serde(default)]
     pub default_wallet: WalletKind,
     #[serde(default)]
+    pub wallet_accounts: Vec<WalletAccount>,
+    #[serde(default)]
+    pub wallet_entries: Vec<WalletLedgerEntry>,
+    #[serde(default)]
     pub pin_salt: String,
     #[serde(default)]
     pub pin_hash: String,
@@ -328,11 +375,24 @@ impl Default for SavingsData {
             hide_balances: false,
             avatar_index: 0,
             default_wallet: WalletKind::Cash,
+            wallet_accounts: vec![
+                WalletAccount {
+                    id: 1,
+                    name: default_savings_wallet_name(),
+                    role: WalletRole::Savings,
+                },
+                WalletAccount {
+                    id: 2,
+                    name: default_general_wallet_name(),
+                    role: WalletRole::General,
+                },
+            ],
+            wallet_entries: Vec::new(),
             pin_salt: String::new(),
             pin_hash: String::new(),
             pin_failed_attempts: 0,
             pin_lockout_until: 0,
-            next_id: 1,
+            next_id: 3,
         }
     }
 }
@@ -349,7 +409,7 @@ impl SavingsData {
 
     pub fn effective_performance_tier(&self) -> u8 {
         self.performance_tier
-            .unwrap_or(if self.animations_enabled { 2 } else { 0 })
+            .unwrap_or(if self.animations_enabled { 1 } else { 0 })
             .min(2)
     }
 
@@ -362,9 +422,18 @@ impl SavingsData {
         let max_goal = self.goals.iter().map(|g| g.id).max().unwrap_or(0);
         let max_entry = self.entries.iter().map(|e| e.id).max().unwrap_or(0);
         let max_plan = self.recurring_plans.iter().map(|p| p.id).max().unwrap_or(0);
+        let max_wallet = self.wallet_accounts.iter().map(|w| w.id).max().unwrap_or(0);
+        let max_wallet_entry = self.wallet_entries.iter().map(|e| e.id).max().unwrap_or(0);
         let mut next = self
             .next_id
-            .max(max_goal.max(max_entry).max(max_plan).saturating_add(1))
+            .max(
+                max_goal
+                    .max(max_entry)
+                    .max(max_plan)
+                    .max(max_wallet)
+                    .max(max_wallet_entry)
+                    .saturating_add(1),
+            )
             .max(1);
 
         let mut seen_goal_ids = HashSet::new();
@@ -383,11 +452,8 @@ impl SavingsData {
             goal.accent_index %= 6;
         }
 
-        let name_to_id: HashMap<String, u64> = self
-            .goals
-            .iter()
-            .map(|g| (g.name.clone(), g.id))
-            .collect();
+        let name_to_id: HashMap<String, u64> =
+            self.goals.iter().map(|g| (g.name.clone(), g.id)).collect();
 
         let mut seen_entry_ids = HashSet::new();
         for entry in &mut self.entries {
@@ -427,6 +493,86 @@ impl SavingsData {
                 plan.name = "Nabung Rutin".to_owned();
             }
             plan.amount = plan.amount.min(MAX_RUPIAH).max(1);
+        }
+
+        let mut seen_wallet_ids = HashSet::new();
+        let mut has_savings_wallet = false;
+        for wallet in &mut self.wallet_accounts {
+            if wallet.id == 0 || !seen_wallet_ids.insert(wallet.id) {
+                wallet.id = next;
+                seen_wallet_ids.insert(wallet.id);
+                next = next.saturating_add(1);
+            }
+            wallet.name = sanitize_text(&wallet.name, 24);
+            match wallet.role {
+                WalletRole::Savings if !has_savings_wallet => {
+                    has_savings_wallet = true;
+                    if wallet.name.is_empty() {
+                        wallet.name = default_savings_wallet_name();
+                    }
+                }
+                WalletRole::Savings => {
+                    wallet.role = WalletRole::General;
+                    if wallet.name.is_empty() {
+                        wallet.name = default_general_wallet_name();
+                    }
+                }
+                WalletRole::General if wallet.name.is_empty() => {
+                    wallet.name = default_general_wallet_name();
+                }
+                WalletRole::General => {}
+            }
+        }
+        if !has_savings_wallet {
+            self.wallet_accounts.insert(
+                0,
+                WalletAccount {
+                    id: next,
+                    name: default_savings_wallet_name(),
+                    role: WalletRole::Savings,
+                },
+            );
+            seen_wallet_ids.insert(next);
+            next = next.saturating_add(1);
+        }
+        if !self
+            .wallet_accounts
+            .iter()
+            .any(|wallet| wallet.role == WalletRole::General)
+        {
+            self.wallet_accounts.push(WalletAccount {
+                id: next,
+                name: default_general_wallet_name(),
+                role: WalletRole::General,
+            });
+            seen_wallet_ids.insert(next);
+            next = next.saturating_add(1);
+        }
+
+        let fallback_wallet_id = self
+            .wallet_accounts
+            .iter()
+            .find(|wallet| wallet.role == WalletRole::General)
+            .map(|wallet| wallet.id)
+            .unwrap_or(0);
+        let general_wallet_ids: HashSet<u64> = self
+            .wallet_accounts
+            .iter()
+            .filter(|wallet| wallet.role == WalletRole::General)
+            .map(|wallet| wallet.id)
+            .collect();
+        let mut seen_wallet_entry_ids = HashSet::new();
+        for entry in &mut self.wallet_entries {
+            if entry.id == 0 || !seen_wallet_entry_ids.insert(entry.id) {
+                entry.id = next;
+                seen_wallet_entry_ids.insert(entry.id);
+                next = next.saturating_add(1);
+            }
+            entry.amount = entry.amount.min(MAX_RUPIAH);
+            entry.note = sanitize_text(&entry.note, 80);
+            if !general_wallet_ids.contains(&entry.wallet_id) {
+                entry.wallet_id = fallback_wallet_id;
+            }
         }
 
         self.profile_name = sanitize_text(&self.profile_name, 24);
@@ -747,19 +893,20 @@ impl Store {
         }
         if self.is_pin_enabled() {
             let cur = current_pin.unwrap_or("");
-            let matches_current = self.vault_key.as_ref().is_some_and(|_| {
-                if let Some(mut derived) = verify_pin_with_iterations(
-                    cur,
-                    &self.vault_salt_hex,
-                    &self.data.pin_hash,
-                    self.vault_kdf_iters,
-                ) {
-                    zeroize_bytes(&mut derived);
-                    true
-                } else {
-                    false
-                }
-            }) || verify_legacy_v3_pin(cur, &self.data.pin_salt, &self.data.pin_hash);
+            let matches_current =
+                self.vault_key.as_ref().is_some_and(|_| {
+                    if let Some(mut derived) = verify_pin_with_iterations(
+                        cur,
+                        &self.vault_salt_hex,
+                        &self.data.pin_hash,
+                        self.vault_kdf_iters,
+                    ) {
+                        zeroize_bytes(&mut derived);
+                        true
+                    } else {
+                        false
+                    }
+                }) || verify_legacy_v3_pin(cur, &self.data.pin_salt, &self.data.pin_hash);
             if !matches_current {
                 return Err("PIN saat ini salah.");
             }
@@ -875,7 +1022,8 @@ impl Store {
         }
 
         if let Some(env) = self.locked_envelope.clone() {
-            let salt = hex_decode(&env.salt_hex).ok_or_else(|| "Format salt brankas rusak.".to_owned())?;
+            let salt =
+                hex_decode(&env.salt_hex).ok_or_else(|| "Format salt brankas rusak.".to_owned())?;
             let nonce: [u8; 12] = hex_decode(&env.nonce_hex)
                 .and_then(|v| v.try_into().ok())
                 .ok_or_else(|| "Format nonce brankas rusak.".to_owned())?;
@@ -1222,16 +1370,15 @@ impl Store {
             "\u{FEFF}Tanggal,Waktu,Jenis,Target,Tujuan Transfer,Sumber Dana,Nominal (Rp),Catatan\n",
         );
         for entry in &self.data.entries {
-            let (date_str, time_str) =
-                DateTime::<Utc>::from_timestamp(entry.created_at as i64, 0)
-                    .map(|d| d.with_timezone(&Local))
-                    .map(|d| {
-                        (
-                            format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day()),
-                            format!("{:02}:{:02}", d.hour(), d.minute()),
-                        )
-                    })
-                    .unwrap_or_else(|| ("-".into(), "-".into()));
+            let (date_str, time_str) = DateTime::<Utc>::from_timestamp(entry.created_at as i64, 0)
+                .map(|d| d.with_timezone(&Local))
+                .map(|d| {
+                    (
+                        format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day()),
+                        format!("{:02}:{:02}", d.hour(), d.minute()),
+                    )
+                })
+                .unwrap_or_else(|| ("-".into(), "-".into()));
             let kind_str = match entry.kind {
                 EntryKind::Deposit => "Setor",
                 EntryKind::Expense => "Pakai",
@@ -1253,9 +1400,7 @@ impl Store {
     }
 
     pub fn export_csv(&self, export_dir: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let csv = self
-            .export_csv_string()
-            .map_err(std::io::Error::other)?;
+        let csv = self.export_csv_string().map_err(std::io::Error::other)?;
         fs::create_dir_all(export_dir)?;
         set_owner_only_permissions(export_dir, true);
         let now = Local::now();
@@ -1832,6 +1977,88 @@ pub fn wallet_breakdown(data: &SavingsData) -> Vec<WalletStat> {
     .collect()
 }
 
+pub fn wallet_account_balance(data: &SavingsData, wallet_id: u64) -> i128 {
+    let Some(wallet) = data
+        .wallet_accounts
+        .iter()
+        .find(|wallet| wallet.id == wallet_id)
+    else {
+        return 0;
+    };
+    if wallet.role == WalletRole::Savings {
+        return data.goals.iter().fold(0_i128, |total, goal| {
+            total.saturating_add(goal.saved as i128)
+        });
+    }
+
+    data.wallet_entries
+        .iter()
+        .filter(|entry| entry.wallet_id == wallet_id)
+        .fold(0_i128, |balance, entry| {
+            if entry.is_income {
+                balance.saturating_add(entry.amount as i128)
+            } else {
+                balance.saturating_sub(entry.amount as i128)
+            }
+        })
+}
+
+pub fn add_wallet_account(data: &mut SavingsData, name: &str) -> Result<u64, String> {
+    if data.wallet_accounts.len() >= MAX_APP_WALLETS {
+        return Err("Untuk sekarang maksimal 3 dompet dulu ya.".to_owned());
+    }
+    let clean_name = sanitize_text(name, 24);
+    if clean_name.is_empty() {
+        return Err("Nama dompet belum diisi.".to_owned());
+    }
+    if data
+        .wallet_accounts
+        .iter()
+        .any(|wallet| wallet.name.eq_ignore_ascii_case(&clean_name))
+    {
+        return Err("Nama dompet itu sudah dipakai.".to_owned());
+    }
+
+    let id = data.alloc_id();
+    data.wallet_accounts.push(WalletAccount {
+        id,
+        name: clean_name,
+        role: WalletRole::General,
+    });
+    Ok(id)
+}
+
+pub fn record_wallet_entry(
+    data: &mut SavingsData,
+    wallet_id: u64,
+    amount: u64,
+    is_income: bool,
+    note: &str,
+    now: u64,
+) -> Result<(), String> {
+    if amount == 0 || amount > MAX_RUPIAH {
+        return Err("Nominalnya perlu antara Rp 1 hingga Rp 1.000T.".to_owned());
+    }
+    if !data
+        .wallet_accounts
+        .iter()
+        .any(|wallet| wallet.id == wallet_id && wallet.role == WalletRole::General)
+    {
+        return Err("Pilih dompet biasa yang masih aktif.".to_owned());
+    }
+
+    let id = data.alloc_id();
+    data.wallet_entries.push(WalletLedgerEntry {
+        id,
+        wallet_id,
+        amount,
+        is_income,
+        note: sanitize_text(note, 80),
+        created_at: now,
+    });
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct BadgeCalc {
     pub title: &'static str,
@@ -2110,7 +2337,10 @@ pub fn record_deposit(
     if amount == 0 || amount > MAX_RUPIAH {
         return Err("Nominalnya perlu antara Rp 1 hingga Rp 1.000T.");
     }
-    let previous_total: u64 = data.goals.iter().fold(0_u64, |acc, g| acc.saturating_add(g.saved));
+    let previous_total: u64 = data
+        .goals
+        .iter()
+        .fold(0_u64, |acc, g| acc.saturating_add(g.saved));
     let previous_level = savings_level(previous_total);
 
     let (goal_name, goal_icon, was_complete, is_now_complete) = {
@@ -2147,7 +2377,10 @@ pub fn record_deposit(
         wallet,
     });
 
-    let new_total: u64 = data.goals.iter().fold(0_u64, |acc, g| acc.saturating_add(g.saved));
+    let new_total: u64 = data
+        .goals
+        .iter()
+        .fold(0_u64, |acc, g| acc.saturating_add(g.saved));
     let new_level = savings_level(new_total);
     Ok(DepositOutcome {
         goal_name,
@@ -2168,7 +2401,10 @@ pub fn record_withdrawal(
     if amount == 0 || amount > MAX_RUPIAH {
         return Err("Nominal pengeluaran tidak valid.".to_owned());
     }
-    let previous_total: u64 = data.goals.iter().fold(0_u64, |acc, g| acc.saturating_add(g.saved));
+    let previous_total: u64 = data
+        .goals
+        .iter()
+        .fold(0_u64, |acc, g| acc.saturating_add(g.saved));
     let previous_level = savings_level(previous_total);
 
     let (goal_name, goal_icon) = {
@@ -2176,7 +2412,9 @@ pub fn record_withdrawal(
             return Err("Pilih target dulu sebelum mencatat pengeluaran.".to_owned());
         };
         if goal.locked {
-            return Err("Target ini sedang dikunci 🔒. Buka gembok dulu jika benar-benar perlu.".to_owned());
+            return Err(
+                "Target ini sedang dikunci 🔒. Buka gembok dulu jika benar-benar perlu.".to_owned(),
+            );
         }
         if amount > goal.saved {
             return Err(format!(
@@ -2205,7 +2443,10 @@ pub fn record_withdrawal(
         wallet,
     });
 
-    let new_total: u64 = data.goals.iter().fold(0_u64, |acc, g| acc.saturating_add(g.saved));
+    let new_total: u64 = data
+        .goals
+        .iter()
+        .fold(0_u64, |acc, g| acc.saturating_add(g.saved));
     let new_level = savings_level(new_total);
     Ok((goal_name, new_level < previous_level, new_level))
 }
@@ -2249,7 +2490,10 @@ pub fn record_transfer(
     }
 
     data.goals[from_idx].saved -= amount;
-    data.goals[to_idx].saved = data.goals[to_idx].saved.saturating_add(amount).min(MAX_RUPIAH);
+    data.goals[to_idx].saved = data.goals[to_idx]
+        .saved
+        .saturating_add(amount)
+        .min(MAX_RUPIAH);
 
     let from_name = data.goals[from_idx].name.clone();
     let to_name = data.goals[to_idx].name.clone();
@@ -2292,8 +2536,7 @@ pub fn delete_entry(data: &mut SavingsData, entry_id: u64) -> Result<(), &'stati
             }
         }
         EntryKind::Transfer => {
-            if let Some(from_goal) =
-                find_goal_mut(&mut data.goals, entry.goal_id, &entry.goal_name)
+            if let Some(from_goal) = find_goal_mut(&mut data.goals, entry.goal_id, &entry.goal_name)
             {
                 from_goal.saved = from_goal.saved.saturating_add(entry.amount).min(MAX_RUPIAH);
             }
@@ -2426,7 +2669,11 @@ pub fn execute_recurring_plan(
     Ok(outcome)
 }
 
-pub fn skip_recurring_plan(data: &mut SavingsData, plan_id: u64, now: u64) -> Result<(), &'static str> {
+pub fn skip_recurring_plan(
+    data: &mut SavingsData,
+    plan_id: u64,
+    now: u64,
+) -> Result<(), &'static str> {
     let Some(plan) = data.recurring_plans.iter_mut().find(|p| p.id == plan_id) else {
         return Err("Rencana rutin tidak ditemukan.");
     };
@@ -2484,13 +2731,76 @@ pub fn load_demo_data(data: &mut SavingsData, now: u64) {
     });
 
     let demo_entries = [
-        (g1, "Dana Darurat", "🏥", 350_000, 6, EntryKind::Deposit, "Sisihan gaji", WalletKind::Bank),
-        (g2, "Liburan ke Bali", "✈️", 500_000, 5, EntryKind::Deposit, "Bonus proyek", WalletKind::Bank),
-        (g3, "Headphone Baru", "🎁", 250_000, 4, EntryKind::Deposit, "Tabungan akhir pekan", WalletKind::EWallet),
-        (g2, "Liburan ke Bali", "✈️", 750_000, 3, EntryKind::Deposit, "Tabungan rutin", WalletKind::Investment),
-        (g1, "Dana Darurat", "🏥", 75_000, 2, EntryKind::Expense, "Vitamin & obat", WalletKind::Cash),
-        (g3, "Headphone Baru", "🎁", 200_000, 1, EntryKind::Deposit, "Target tuntas!", WalletKind::EWallet),
-        (g1, "Dana Darurat", "🏥", 10_000, 0, EntryKind::Deposit, "Misi harian", WalletKind::Cash),
+        (
+            g1,
+            "Dana Darurat",
+            "🏥",
+            350_000,
+            6,
+            EntryKind::Deposit,
+            "Sisihan gaji",
+            WalletKind::Bank,
+        ),
+        (
+            g2,
+            "Liburan ke Bali",
+            "✈️",
+            500_000,
+            5,
+            EntryKind::Deposit,
+            "Bonus proyek",
+            WalletKind::Bank,
+        ),
+        (
+            g3,
+            "Headphone Baru",
+            "🎁",
+            250_000,
+            4,
+            EntryKind::Deposit,
+            "Tabungan akhir pekan",
+            WalletKind::EWallet,
+        ),
+        (
+            g2,
+            "Liburan ke Bali",
+            "✈️",
+            750_000,
+            3,
+            EntryKind::Deposit,
+            "Tabungan rutin",
+            WalletKind::Investment,
+        ),
+        (
+            g1,
+            "Dana Darurat",
+            "🏥",
+            75_000,
+            2,
+            EntryKind::Expense,
+            "Vitamin & obat",
+            WalletKind::Cash,
+        ),
+        (
+            g3,
+            "Headphone Baru",
+            "🎁",
+            200_000,
+            1,
+            EntryKind::Deposit,
+            "Target tuntas!",
+            WalletKind::EWallet,
+        ),
+        (
+            g1,
+            "Dana Darurat",
+            "🏥",
+            10_000,
+            0,
+            EntryKind::Deposit,
+            "Misi harian",
+            WalletKind::Cash,
+        ),
     ];
 
     for (gid, gname, icon, amount, days_ago, kind, note, wallet) in demo_entries {
@@ -2552,7 +2862,9 @@ pub fn challenge_step_amount(mode: u8, step_index: u32) -> u64 {
 pub fn challenge_saved_so_far(mode: u8, completed_steps: u32) -> u64 {
     let (_, total_steps, _) = challenge_spec(mode);
     let done = completed_steps.min(total_steps);
-    (0..done).fold(0_u64, |acc, idx| acc.saturating_add(challenge_step_amount(mode, idx)))
+    (0..done).fold(0_u64, |acc, idx| {
+        acc.saturating_add(challenge_step_amount(mode, idx))
+    })
 }
 
 pub fn set_or_reset_challenge(data: &mut SavingsData, mode: u8, reset: bool) {
@@ -2626,7 +2938,9 @@ pub fn projected_monthly_saving(entries: &[Entry], now_secs: u64) -> u64 {
     let cutoff = now_secs.saturating_sub(30 * 86_400);
     entries
         .iter()
-        .filter(|e| e.kind == EntryKind::Deposit && e.created_at >= cutoff && e.created_at <= now_secs)
+        .filter(|e| {
+            e.kind == EntryKind::Deposit && e.created_at >= cutoff && e.created_at <= now_secs
+        })
         .fold(0_u64, |acc, e| acc.saturating_add(e.amount))
 }
 
@@ -2932,9 +3246,7 @@ fn detect_counterparty_brand(
 }
 
 fn parse_idr_token(token: &str) -> Option<u64> {
-    let trimmed = token
-        .trim_end_matches('-')
-        .trim_end_matches(['.', ',']);
+    let trimmed = token.trim_end_matches('-').trim_end_matches(['.', ',']);
     if trimmed.is_empty() {
         return None;
     }
@@ -2969,9 +3281,7 @@ fn extract_idr_amount(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
     let mut i = 0_usize;
     while i < bytes.len() {
-        let matched_len = if i + 3 <= bytes.len()
-            && bytes[i..i + 3].eq_ignore_ascii_case(b"idr")
-        {
+        let matched_len = if i + 3 <= bytes.len() && bytes[i..i + 3].eq_ignore_ascii_case(b"idr") {
             3
         } else if i + 2 <= bytes.len() && bytes[i..i + 2].eq_ignore_ascii_case(b"rp") {
             2
@@ -3263,10 +3573,26 @@ mod tests {
         let (mut store, recovered) = Store::load(db_path.clone());
         assert!(!recovered);
         let g1 = add_goal(&mut store.data, "=HACK", 500_000, "🌻", 0, 0, 1000).unwrap();
-        record_deposit(&mut store.data, g1, 100_000, "=CMD()", WalletKind::Bank, 1000).unwrap();
+        record_deposit(
+            &mut store.data,
+            g1,
+            100_000,
+            "=CMD()",
+            WalletKind::Bank,
+            1000,
+        )
+        .unwrap();
         store.save().unwrap();
         // Second save produces `.json.bak`
-        record_deposit(&mut store.data, g1, 50_000, "Normal", WalletKind::Cash, 1001).unwrap();
+        record_deposit(
+            &mut store.data,
+            g1,
+            50_000,
+            "Normal",
+            WalletKind::Cash,
+            1001,
+        )
+        .unwrap();
         store.save().unwrap();
 
         let backup_path = store.export_backup(&export_dir).unwrap();
@@ -3290,7 +3616,11 @@ mod tests {
         recovered_store.restore_backup(&export_dir, bname).unwrap();
         assert_eq!(recovered_store.data.pin_salt, salt);
         assert_eq!(recovered_store.data.pin_hash, hash);
-        assert!(recovered_store.restore_backup(&export_dir, "../evil.json").is_err());
+        assert!(
+            recovered_store
+                .restore_backup(&export_dir, "../evil.json")
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -3305,8 +3635,25 @@ mod tests {
         let export_dir = base.join("backups");
 
         let (mut store, _) = Store::load(db_path.clone());
-        let g1 = add_goal(&mut store.data, "Dana Rahasia 999", 5_000_000, "🏥", 1, 0, 2000).unwrap();
-        record_deposit(&mut store.data, g1, 1_250_000, "Bonus Rahasia", WalletKind::Bank, 2000).unwrap();
+        let g1 = add_goal(
+            &mut store.data,
+            "Dana Rahasia 999",
+            5_000_000,
+            "🏥",
+            1,
+            0,
+            2000,
+        )
+        .unwrap();
+        record_deposit(
+            &mut store.data,
+            g1,
+            1_250_000,
+            "Bonus Rahasia",
+            WalletKind::Bank,
+            2000,
+        )
+        .unwrap();
         store.enable_or_change_pin(None, "258049").unwrap();
 
         let backup_path = store.export_backup(&export_dir).unwrap();
@@ -3343,7 +3690,8 @@ mod tests {
         assert!(locked_store.data.goals.is_empty());
 
         // Tampering ciphertext is rejected cleanly by Poly1305.
-        let mut tampered_env: VaultEnvelope = serde_json::from_str(&fs::read_to_string(&db_path).unwrap()).unwrap();
+        let mut tampered_env: VaultEnvelope =
+            serde_json::from_str(&fs::read_to_string(&db_path).unwrap()).unwrap();
         let mut ct = hex_decode(&tampered_env.ciphertext_hex).unwrap();
         ct[0] ^= 0xff;
         tampered_env.ciphertext_hex = hex_encode(&ct);
@@ -3355,7 +3703,11 @@ mod tests {
         locked_store.unlock_with_pin("258049", 2210).unwrap();
         locked_store.disable_pin("258049").unwrap();
         assert!(!locked_store.is_pin_enabled());
-        assert!(fs::read_to_string(&db_path).unwrap().contains("Dana Rahasia 999"));
+        assert!(
+            fs::read_to_string(&db_path)
+                .unwrap()
+                .contains("Dana Rahasia 999")
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -3379,8 +3731,20 @@ mod tests {
 
         let badges = compute_badges(&data, now_dt);
         assert_eq!(badges.len(), 8);
-        assert!(badges.iter().find(|b| b.title == "Langkah Pertama").unwrap().unlocked);
-        assert!(badges.iter().find(|b| b.title == "Klub Sejuta").unwrap().unlocked);
+        assert!(
+            badges
+                .iter()
+                .find(|b| b.title == "Langkah Pertama")
+                .unwrap()
+                .unlocked
+        );
+        assert!(
+            badges
+                .iter()
+                .find(|b| b.title == "Klub Sejuta")
+                .unwrap()
+                .unlocked
+        );
     }
 
     #[test]
@@ -3429,8 +3793,25 @@ mod tests {
         fs::create_dir_all(&dir_b).unwrap();
 
         let (mut store_a, _) = Store::load(dir_a.join("savings.json"));
-        let g1 = add_goal(&mut store_a.data, "Dana HP Lama", 2_500_000, "📱", 3, 0, 10_000).unwrap();
-        record_deposit(&mut store_a.data, g1, 750_000, "Transfer lama", WalletKind::Bank, 10_000).unwrap();
+        let g1 = add_goal(
+            &mut store_a.data,
+            "Dana HP Lama",
+            2_500_000,
+            "📱",
+            3,
+            0,
+            10_000,
+        )
+        .unwrap();
+        record_deposit(
+            &mut store_a.data,
+            g1,
+            750_000,
+            "Transfer lama",
+            WalletKind::Bank,
+            10_000,
+        )
+        .unwrap();
         store_a.enable_or_change_pin(None, "258049").unwrap();
         let exported = store_a.export_payload_string().unwrap();
 
@@ -3442,10 +3823,22 @@ mod tests {
             store_b.import_payload_str(&exp_b, &exported, None).unwrap(),
             ImportOutcome::NeedsBackupPin
         );
-        assert!(store_b.import_payload_str(&exp_b, &exported, Some("999999")).is_err());
+        assert!(
+            store_b
+                .import_payload_str(&exp_b, &exported, Some("999999"))
+                .is_err()
+        );
 
-        let outcome = store_b.import_payload_str(&exp_b, &exported, Some("258049")).unwrap();
-        assert_eq!(outcome, ImportOutcome::Imported { goals: 1, entries: 1 });
+        let outcome = store_b
+            .import_payload_str(&exp_b, &exported, Some("258049"))
+            .unwrap();
+        assert_eq!(
+            outcome,
+            ImportOutcome::Imported {
+                goals: 1,
+                entries: 1
+            }
+        );
         assert_eq!(store_b.data.goals[0].name, "Dana HP Lama");
         assert_eq!(store_b.data.goals[0].saved, 750_000);
 
@@ -3469,7 +3862,8 @@ mod tests {
         assert_eq!(challenge_saved_so_far(0, 7), 140_000);
 
         for step in 0..7 {
-            let (_, amt, finished) = stamp_challenge(&mut data, g1, WalletKind::Cash, now + step as u64).unwrap();
+            let (_, amt, finished) =
+                stamp_challenge(&mut data, g1, WalletKind::Cash, now + step as u64).unwrap();
             assert_eq!(amt, (step as u64 + 1) * 5_000);
             assert_eq!(finished, step == 6);
         }
@@ -3627,11 +4021,36 @@ mod tests {
     #[test]
     fn rejects_non_transaction_promos_shipping_paylater_and_unpaid_reminders() {
         let cases = [
-            ("com.shopee.id", "Shopee", "Paket Dikirim", "Pesananmu sedang dikirim kurir COD Rp 125.000"),
-            ("com.shopee.id", "Shopee", "Gratis Ongkir", "Gratis Ongkir Rp0 & Cashback s/d Rp 50.000"),
-            ("com.gojek.app", "Gojek", "GoPayLater", "Aktivasi PayLater limit hingga Rp 20.000.000"),
-            ("id.dana", "DANA", "Menunggu Pembayaran", "Menunggu pembayaran Virtual Account Rp 320.000 sebelum jatuh tempo"),
-            ("com.bca.mybca.omni.android", "myBCA", "Transfer Gagal", "Transfer Rp 100.000 gagal diproses"),
+            (
+                "com.shopee.id",
+                "Shopee",
+                "Paket Dikirim",
+                "Pesananmu sedang dikirim kurir COD Rp 125.000",
+            ),
+            (
+                "com.shopee.id",
+                "Shopee",
+                "Gratis Ongkir",
+                "Gratis Ongkir Rp0 & Cashback s/d Rp 50.000",
+            ),
+            (
+                "com.gojek.app",
+                "Gojek",
+                "GoPayLater",
+                "Aktivasi PayLater limit hingga Rp 20.000.000",
+            ),
+            (
+                "id.dana",
+                "DANA",
+                "Menunggu Pembayaran",
+                "Menunggu pembayaran Virtual Account Rp 320.000 sebelum jatuh tempo",
+            ),
+            (
+                "com.bca.mybca.omni.android",
+                "myBCA",
+                "Transfer Gagal",
+                "Transfer Rp 100.000 gagal diproses",
+            ),
         ];
         for (idx, (pkg, app_name, title, body)) in cases.into_iter().enumerate() {
             let ev = RawNotificationEvent {
@@ -3643,7 +4062,11 @@ mod tests {
                 body: body.into(),
                 ..Default::default()
             };
-            assert_eq!(parse_bank_notification(&ev), None, "expected reject for: {title} / {body}");
+            assert_eq!(
+                parse_bank_notification(&ev),
+                None,
+                "expected reject for: {title} / {body}"
+            );
         }
     }
 }

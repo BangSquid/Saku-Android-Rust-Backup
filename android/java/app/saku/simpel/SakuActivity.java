@@ -329,8 +329,12 @@ public class SakuActivity extends NativeActivity {
     }
 
     public void requestShowKeyboard() {
+        long now = SystemClock.uptimeMillis();
+        if (mWantKeyboard && now - mLastShowRequestMs < 160L) {
+            return;
+        }
         mWantKeyboard = true;
-        mLastShowRequestMs = SystemClock.uptimeMillis();
+        mLastShowRequestMs = now;
         runOnUiThread(() -> {
             View v = mInputView;
             if (v == null) {
@@ -339,9 +343,12 @@ public class SakuActivity extends NativeActivity {
             v.setFocusable(true);
             v.setFocusableInTouchMode(true);
             if (!v.hasFocus()) {
-                v.requestFocus();
+                if (!v.requestFocus()) {
+                    scheduleShowIme(v);
+                }
+            } else {
+                scheduleShowIme(v);
             }
-            scheduleShowIme(v);
         });
     }
 

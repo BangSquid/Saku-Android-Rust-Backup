@@ -165,8 +165,11 @@ export component SakuInput inherits Rectangle {
     TouchArea {
         mouse-cursor: text;
         clicked => {
-            input.focus();
-            Theme.request_soft_keyboard();
+            if (input.has-focus) {
+                Theme.request_soft_keyboard();
+            } else {
+                input.focus();
+            }
         }
     }
 
@@ -230,8 +233,11 @@ export component SakuInput inherits Rectangle {
             clicked => {
                 root.value = "";
                 root.edited("");
-                input.focus();
-                Theme.request_soft_keyboard();
+                if (input.has-focus) {
+                    Theme.request_soft_keyboard();
+                } else {
+                    input.focus();
+                }
             }
         }
     }

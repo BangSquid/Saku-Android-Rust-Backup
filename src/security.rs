@@ -234,7 +234,12 @@ pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64
     out
 }
 
-pub fn chacha20_xor(key: &[u8; 32], initial_counter: u32, nonce: &[u8; 12], input: &[u8]) -> Vec<u8> {
+pub fn chacha20_xor(
+    key: &[u8; 32],
+    initial_counter: u32,
+    nonce: &[u8; 12],
+    input: &[u8],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(input.len());
     let mut counter = initial_counter;
     for chunk in input.chunks(64) {
@@ -713,11 +718,15 @@ mod tests {
 
     #[test]
     fn chacha20_matches_rfc8439_vector() {
-        let key: [u8; 32] = hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+        let key: [u8; 32] =
+            hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let nonce: [u8; 12] = hex_decode("000000000000004a00000000")
             .unwrap()
             .try_into()
             .unwrap();
-        let nonce: [u8; 12] = hex_decode("000000000000004a00000000").unwrap().try_into().unwrap();
         let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
         let ct = chacha20_xor(&key, 1, &nonce, plaintext);
         assert_eq!(
@@ -728,10 +737,11 @@ mod tests {
 
     #[test]
     fn poly1305_matches_rfc8439_vector() {
-        let key: [u8; 32] = hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
-            .unwrap()
-            .try_into()
-            .unwrap();
+        let key: [u8; 32] =
+            hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+                .unwrap()
+                .try_into()
+                .unwrap();
         let msg = b"Cryptographic Forum Research Group";
         let tag = poly1305_mac(&key, msg);
         assert_eq!(hex_encode(&tag), "a8061dc1305136c6c22b8baf0c0127a9");
@@ -739,12 +749,19 @@ mod tests {
 
     #[test]
     fn aead_matches_rfc8439_sunscreen_vector() {
-        let key: [u8; 32] = hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+        let key: [u8; 32] =
+            hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let nonce: [u8; 12] = hex_decode("070000004041424344454647")
             .unwrap()
             .try_into()
             .unwrap();
-        let nonce: [u8; 12] = hex_decode("070000004041424344454647").unwrap().try_into().unwrap();
-        let aad: [u8; 12] = hex_decode("50515253c0c1c2c3c4c5c6c7").unwrap().try_into().unwrap();
+        let aad: [u8; 12] = hex_decode("50515253c0c1c2c3c4c5c6c7")
+            .unwrap()
+            .try_into()
+            .unwrap();
         let pt = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
 
         let (ct, tag) = chacha20_poly1305_encrypt(&key, &nonce, &aad, pt);
@@ -849,9 +866,15 @@ mod tests {
     #[test]
     fn csv_escaping_blocks_formula_injection() {
         assert_eq!(escape_csv_cell("=SUM(A1:A2)"), "\"'=SUM(A1:A2)\"");
-        assert_eq!(escape_csv_cell("+cmd|' /C calc'!A0"), "\"'+cmd|' /C calc'!A0\"");
+        assert_eq!(
+            escape_csv_cell("+cmd|' /C calc'!A0"),
+            "\"'+cmd|' /C calc'!A0\""
+        );
         assert_eq!(escape_csv_cell("-1+1"), "\"'-1+1\"");
         assert_eq!(escape_csv_cell("@HYPERLINK"), "\"'@HYPERLINK\"");
-        assert_eq!(escape_csv_cell("Beli \"Buku\"\nBaru"), "\"Beli \"\"Buku\"\" Baru\"");
+        assert_eq!(
+            escape_csv_cell("Beli \"Buku\"\nBaru"),
+            "\"Beli \"\"Buku\"\" Baru\""
+        );
     }
 }

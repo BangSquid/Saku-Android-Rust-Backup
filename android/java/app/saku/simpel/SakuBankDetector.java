@@ -836,9 +836,9 @@ public final class SakuBankDetector {
                 body = formattedAmt + " \u00B7 " + sourceApp;
                 primaryLabel = "\u2713 Setor ke Saku";
             } else {
-                title = "\u2191 Transaksi Terdeteksi";
+                title = "\u2191 Pengeluaran Terdeteksi";
                 body = formattedAmt + " \u00B7 " + sourceApp;
-                primaryLabel = "\u2713 Catat Transaksi";
+                primaryLabel = "\u2713 Catat Pengeluaran";
             }
 
             Intent launchIntent = new Intent(ctx, SakuActivity.class);

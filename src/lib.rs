@@ -3,19 +3,20 @@ pub mod security;
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use model::{
-    AutoDetectSnapshotDto, EntryKind, Goal, ImportOutcome, InstalledBankAppDto, ParsedBankTx,
-    RecurrenceFreq, RecurringPlan, SavingsData, Store, WalletKind, add_goal, add_recurring_plan,
-    best_saving_streak, challenge_saved_so_far, challenge_spec, challenge_step_amount,
-    choice_from_deadline, compute_analytics, compute_badges, daily_mission_progress,
-    date_time_label, delete_entry, delete_goal, delete_recurring_plan, due_recurring_plans,
-    execute_recurring_plan, format_compact_rupiah, format_masked, format_rupiah,
-    format_signed_rupiah, goal_pace_text, icon_to_index, index_to_icon, level_progress_percent,
-    load_demo_data, mascot_next_text, mascot_speech_quote, mascot_stage_name, now_seconds,
-    parse_bank_notification, parse_rupiah_input, projected_monthly_saving, record_deposit,
-    record_transfer, record_withdrawal, reset_all_data, resolve_distinct_index, saving_streak,
+    AutoDetectSnapshotDto, EntryKind, Goal, ImportOutcome, InstalledBankAppDto, MAX_APP_WALLETS,
+    ParsedBankTx, RecurrenceFreq, RecurringPlan, SavingsData, Store, WalletKind, WalletLedgerEntry,
+    WalletRole, add_goal, add_recurring_plan, add_wallet_account, best_saving_streak,
+    challenge_saved_so_far, challenge_spec, challenge_step_amount, choice_from_deadline,
+    compute_analytics, compute_badges, daily_mission_progress, date_time_label, delete_entry,
+    delete_goal, delete_recurring_plan, due_recurring_plans, execute_recurring_plan,
+    format_compact_rupiah, format_masked, format_rupiah, format_signed_rupiah, goal_pace_text,
+    icon_to_index, index_to_icon, level_progress_percent, load_demo_data, mascot_next_text,
+    mascot_speech_quote, mascot_stage_name, now_seconds, parse_bank_notification,
+    parse_rupiah_input, projected_monthly_saving, record_deposit, record_transfer,
+    record_wallet_entry, record_withdrawal, reset_all_data, resolve_distinct_index, saving_streak,
     savings_level, set_or_reset_challenge, simulate_goal_plan, skip_recurring_plan,
-    stamp_challenge, time_of_day_greeting, today_deposited, toggle_archive_goal,
-    toggle_lock_goal, toggle_pin_goal, toggle_recurring_plan, update_goal, wallet_breakdown,
+    stamp_challenge, time_of_day_greeting, today_deposited, toggle_archive_goal, toggle_lock_goal,
+    toggle_pin_goal, toggle_recurring_plan, update_goal, wallet_account_balance, wallet_breakdown,
     weekly_breakdown,
 };
 use security::zeroize_string;
@@ -418,7 +419,12 @@ fn desktop_read_clipboard() -> Option<String> {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-Clipboard -Raw",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
@@ -493,12 +499,21 @@ fn sync_selected_goal_amounts(ui: &MainWindow, data: &SavingsData) {
         ui.set_selected_is_locked(false);
     }
 
-    let from_idx = (ui.get_transfer_from_index().max(0) as usize).min(goals.len().saturating_sub(1));
+    let from_idx =
+        (ui.get_transfer_from_index().max(0) as usize).min(goals.len().saturating_sub(1));
     if let Some(from_goal) = goals.get(from_idx) {
         let saved = from_goal.saved;
         ui.set_transfer_from_locked(from_goal.locked);
-        ui.set_transfer_25_str(((saved / 4).max(if saved > 0 { 1 } else { 0 })).to_string().into());
-        ui.set_transfer_50_str(((saved / 2).max(if saved > 0 { 1 } else { 0 })).to_string().into());
+        ui.set_transfer_25_str(
+            ((saved / 4).max(if saved > 0 { 1 } else { 0 }))
+                .to_string()
+                .into(),
+        );
+        ui.set_transfer_50_str(
+            ((saved / 2).max(if saved > 0 { 1 } else { 0 }))
+                .to_string()
+                .into(),
+        );
         ui.set_transfer_all_str(saved.to_string().into());
     } else {
         ui.set_transfer_from_locked(false);
@@ -530,11 +545,7 @@ fn build_goal_item(goal: &Goal, entries: &[model::Entry], now_secs: u64, hide: b
         name: goal.name.clone().into(),
         icon_id: icon_to_index(&goal.icon),
         saved_text: format_masked(format_rupiah(goal.saved), hide).into(),
-        target_text: format!(
-            "Target {}",
-            format_masked(format_rupiah(goal.target), hide)
-        )
-        .into(),
+        target_text: format!("Target {}", format_masked(format_rupiah(goal.target), hide)).into(),
         remaining_text: if is_complete {
             "Impian tercapai! 🎉".into()
         } else {
@@ -600,7 +611,11 @@ fn build_plan_item(
     }
 }
 
-fn build_activity_item(entry: &model::Entry, now_dt: chrono::DateTime<Local>, hide: bool) -> ActivityItem {
+fn build_activity_item(
+    entry: &model::Entry,
+    now_dt: chrono::DateTime<Local>,
+    hide: bool,
+) -> ActivityItem {
     let kind_int = match entry.kind {
         EntryKind::Deposit => 0,
         EntryKind::Expense => 1,
@@ -628,7 +643,11 @@ fn build_activity_item(entry: &model::Entry, now_dt: chrono::DateTime<Local>, hi
     let time_str = date_time_label(entry.created_at, now_dt);
     let subtitle = match entry.kind {
         EntryKind::Deposit => format!("{time_str} · {}", entry.wallet.label()),
-        EntryKind::Expense => format!("{time_str} · {} · {}", entry.goal_name, entry.wallet.label()),
+        EntryKind::Expense => format!(
+            "{time_str} · {} · {}",
+            entry.goal_name,
+            entry.wallet.label()
+        ),
         EntryKind::Transfer => {
             if entry.note.trim().is_empty() {
                 time_str
@@ -660,7 +679,48 @@ fn build_activity_item(entry: &model::Entry, now_dt: chrono::DateTime<Local>, hi
     }
 }
 
-fn entry_matches_period(created_at: u64, period: i32, now_dt: chrono::DateTime<Local>, now_secs: u64) -> bool {
+fn build_wallet_activity_item(
+    entry: &WalletLedgerEntry,
+    wallet_name: &str,
+    now_dt: chrono::DateTime<Local>,
+    hide: bool,
+) -> ActivityItem {
+    let title = if entry.note.trim().is_empty() {
+        if entry.is_income {
+            "Saldo masuk".to_owned()
+        } else {
+            "Pengeluaran".to_owned()
+        }
+    } else {
+        entry.note.clone()
+    };
+    let prefix = if entry.is_income { "+" } else { "−" };
+    ActivityItem {
+        id: entry.id as i32,
+        title: title.into(),
+        subtitle: format!(
+            "{} · {wallet_name}",
+            date_time_label(entry.created_at, now_dt)
+        )
+        .into(),
+        amount: if hide {
+            format!("{prefix}Rp ••••").into()
+        } else {
+            format!("{prefix}{}", format_rupiah(entry.amount)).into()
+        },
+        icon_id: 0,
+        kind: if entry.is_income { 0 } else { 1 },
+        is_expense: !entry.is_income,
+        is_transfer: false,
+    }
+}
+
+fn entry_matches_period(
+    created_at: u64,
+    period: i32,
+    now_dt: chrono::DateTime<Local>,
+    now_secs: u64,
+) -> bool {
     match period {
         1 => created_at >= now_secs.saturating_sub(7 * 86_400),
         2 => Local
@@ -695,12 +755,7 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_hide_balances(hide);
     ui.set_has_pin(rt.store.is_pin_enabled());
     ui.set_greeting_text(
-        format!(
-            "{}, {}!",
-            time_of_day_greeting(now_dt.hour()),
-            profile_name
-        )
-        .into(),
+        format!("{}, {}!", time_of_day_greeting(now_dt.hour()), profile_name).into(),
     );
 
     if rt.store.is_vault_locked() {
@@ -725,9 +780,17 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
         ui.set_archived_goals(ModelRc::new(VecModel::from(Vec::<GoalItem>::new())));
         ui.set_goal_choices(ModelRc::new(VecModel::from(Vec::<GoalChoice>::new())));
         ui.set_goal_shares(ModelRc::new(VecModel::from(Vec::<GoalShareItem>::new())));
-        ui.set_due_plans(ModelRc::new(VecModel::from(Vec::<RecurringPlanItem>::new())));
-        ui.set_recurring_plans(ModelRc::new(VecModel::from(Vec::<RecurringPlanItem>::new())));
+        ui.set_due_plans(ModelRc::new(
+            VecModel::from(Vec::<RecurringPlanItem>::new()),
+        ));
+        ui.set_recurring_plans(ModelRc::new(
+            VecModel::from(Vec::<RecurringPlanItem>::new()),
+        ));
         ui.set_wallet_stats(ModelRc::new(VecModel::from(Vec::<WalletStatItem>::new())));
+        ui.set_wallet_accounts(ModelRc::new(
+            VecModel::from(Vec::<WalletAccountItem>::new()),
+        ));
+        ui.set_can_add_wallet(false);
         ui.set_recent_activities(ModelRc::new(VecModel::from(Vec::<ActivityItem>::new())));
         ui.set_activities(ModelRc::new(VecModel::from(Vec::<ActivityItem>::new())));
         ui.set_backups(ModelRc::new(VecModel::from(Vec::<BackupItem>::new())));
@@ -744,12 +807,27 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_level_progress(level_progress_percent(analytics.total_saved));
     ui.set_mascot_quote(mascot_speech_quote(data, now_dt, rt.poke_count).into());
 
+    let wallet_account_items: Vec<WalletAccountItem> = data
+        .wallet_accounts
+        .iter()
+        .enumerate()
+        .map(|(index, wallet)| {
+            let amount = wallet_account_balance(data, wallet.id);
+            WalletAccountItem {
+                wallet_index: index.min(i32::MAX as usize) as i32,
+                name: wallet.name.clone().into(),
+                amount_text: format_masked(format_signed_rupiah(amount), hide).into(),
+                is_savings: wallet.role == WalletRole::Savings,
+            }
+        })
+        .collect();
+    ui.set_can_add_wallet(data.wallet_accounts.len() < MAX_APP_WALLETS);
+    ui.set_wallet_accounts(ModelRc::new(VecModel::from(wallet_account_items)));
+
     ui.set_monthly_net_text(
         format_masked(format_signed_rupiah(analytics.monthly_net), hide).into(),
     );
-    ui.set_monthly_inflow_text(
-        format_masked(format_rupiah(analytics.monthly_inflow), hide).into(),
-    );
+    ui.set_monthly_inflow_text(format_masked(format_rupiah(analytics.monthly_inflow), hide).into());
     ui.set_monthly_outflow_text(
         format_masked(format_rupiah(analytics.monthly_outflow), hide).into(),
     );
@@ -759,9 +837,7 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_largest_deposit_text(
         format_masked(format_rupiah(analytics.largest_deposit), hide).into(),
     );
-    ui.set_lifetime_saved_text(
-        format_masked(format_rupiah(analytics.lifetime_saved), hide).into(),
-    );
+    ui.set_lifetime_saved_text(format_masked(format_rupiah(analytics.lifetime_saved), hide).into());
     let projected = projected_monthly_saving(&data.entries, now_secs);
     ui.set_projected_monthly_text(if projected == 0 {
         "Belum ada laju 30 hari".into()
@@ -939,19 +1015,34 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
         .collect();
 
     // Activities & filters
-    let all_activities: Vec<ActivityItem> = data
+    let mut all_activities: Vec<(u64, ActivityItem)> = data
         .entries
         .iter()
-        .rev()
-        .map(|e| build_activity_item(e, now_dt, hide))
+        .map(|e| (e.created_at, build_activity_item(e, now_dt, hide)))
         .collect();
-    let recent_activities: Vec<ActivityItem> = all_activities.iter().take(4).cloned().collect();
+    all_activities.extend(data.wallet_entries.iter().map(|entry| {
+        let wallet_name = data
+            .wallet_accounts
+            .iter()
+            .find(|wallet| wallet.id == entry.wallet_id)
+            .map(|wallet| wallet.name.as_str())
+            .unwrap_or("Dompet");
+        (
+            entry.created_at,
+            build_wallet_activity_item(entry, wallet_name, now_dt, hide),
+        )
+    }));
+    all_activities.sort_by_key(|(created_at, _)| std::cmp::Reverse(*created_at));
+    let recent_activities: Vec<ActivityItem> = all_activities
+        .iter()
+        .take(4)
+        .map(|(_, item)| item.clone())
+        .collect();
 
     let search_lower = rt.history_search.trim().to_lowercase();
-    let filtered_activities: Vec<ActivityItem> = data
+    let mut filtered_activities: Vec<(u64, ActivityItem)> = data
         .entries
         .iter()
-        .rev()
         .filter(|e| entry_matches_period(e.created_at, rt.history_period, now_dt, now_secs))
         .filter(|e| match rt.history_filter {
             1 => e.kind == EntryKind::Deposit,
@@ -969,7 +1060,51 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
                     || e.wallet.label().to_lowercase().contains(&search_lower)
             }
         })
-        .map(|e| build_activity_item(e, now_dt, hide))
+        .map(|e| (e.created_at, build_activity_item(e, now_dt, hide)))
+        .collect();
+    filtered_activities.extend(
+        data.wallet_entries
+            .iter()
+            .filter(|entry| {
+                entry_matches_period(entry.created_at, rt.history_period, now_dt, now_secs)
+            })
+            .filter(|entry| match rt.history_filter {
+                1 => entry.is_income,
+                2 => !entry.is_income,
+                3 => false,
+                _ => true,
+            })
+            .filter(|entry| {
+                if search_lower.is_empty() {
+                    true
+                } else {
+                    let wallet_name = data
+                        .wallet_accounts
+                        .iter()
+                        .find(|wallet| wallet.id == entry.wallet_id)
+                        .map(|wallet| wallet.name.to_lowercase())
+                        .unwrap_or_default();
+                    wallet_name.contains(&search_lower)
+                        || entry.note.to_lowercase().contains(&search_lower)
+                }
+            })
+            .map(|entry| {
+                let wallet_name = data
+                    .wallet_accounts
+                    .iter()
+                    .find(|wallet| wallet.id == entry.wallet_id)
+                    .map(|wallet| wallet.name.as_str())
+                    .unwrap_or("Dompet");
+                (
+                    entry.created_at,
+                    build_wallet_activity_item(entry, wallet_name, now_dt, hide),
+                )
+            }),
+    );
+    filtered_activities.sort_by_key(|(created_at, _)| std::cmp::Reverse(*created_at));
+    let filtered_activities: Vec<ActivityItem> = filtered_activities
+        .into_iter()
+        .map(|(_, item)| item)
         .collect();
 
     // Badges
@@ -1007,7 +1142,7 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
 
     ui.set_has_goals(!active_goals.is_empty());
     ui.set_can_transfer(active_goals.len() >= 2 && active_goals.iter().any(|g| g.saved > 0));
-    ui.set_has_activity(!data.entries.is_empty());
+    ui.set_has_activity(!data.entries.is_empty() || !data.wallet_entries.is_empty());
     ui.set_has_filtered_goals(!filtered_goals.is_empty());
     ui.set_has_filtered_activity(!filtered_activities.is_empty());
     ui.set_has_due_plans(!due_items.is_empty());
@@ -1056,7 +1191,12 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_challenge_next_label(if ch_done {
         "Tantangan Selesai! 🎉".into()
     } else {
-        format!("Cap Langkah #{} · +{}", ch.completed_steps + 1, format_rupiah(ch_next)).into()
+        format!(
+            "Cap Langkah #{} · +{}",
+            ch.completed_steps + 1,
+            format_rupiah(ch_next)
+        )
+        .into()
     });
 
     sync_selected_goal_amounts(ui, data);
@@ -1169,10 +1309,47 @@ fn prefill_detected_deposit_or_withdraw(
     }
 }
 
+fn open_detected_expense_dialog(
+    ui: &MainWindow,
+    runtime: &Rc<RefCell<AppRuntime>>,
+    tx: &ParsedBankTx,
+) {
+    let wallet_index = {
+        let mut state = runtime.borrow_mut();
+        state.reviewing_detected_tx_id = Some(tx.id.clone());
+        state
+            .store
+            .data
+            .wallet_accounts
+            .iter()
+            .position(|wallet| wallet.role == WalletRole::General)
+            .unwrap_or(0)
+    };
+    let note: String = format!("{} · {}", tx.app_name, tx.summary)
+        .chars()
+        .take(78)
+        .collect();
+    ui.set_active_tab(0);
+    ui.set_show_autodetect_dialog(false);
+    ui.set_show_quick_sheet(false);
+    ui.set_selected_wallet_account_index(wallet_index as i32);
+    ui.set_wallet_entry_is_income(false);
+    ui.set_wallet_entry_is_detected(true);
+    ui.set_wallet_entry_amount(tx.amount.to_string().into());
+    ui.set_wallet_entry_note(note.into());
+    ui.set_wallet_entry_error("".into());
+    ui.set_show_wallet_entry_dialog(true);
+}
+
 fn open_detected_tx_modal(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>, tx_id: &str) {
     if ui.get_is_locked() {
         runtime.borrow_mut().pending_open_detected_tx_id = Some(tx_id.to_owned());
-        show_toast(ui, runtime, "Buka kunci PIN untuk mencatat transaksi terdeteksi 🔔", 2);
+        show_toast(
+            ui,
+            runtime,
+            "Buka kunci PIN untuk mencatat transaksi terdeteksi 🔔",
+            2,
+        );
         return;
     }
 
@@ -1196,7 +1373,7 @@ fn open_detected_tx_modal(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>, tx
         } else {
             None
         };
-        if has_goals && found.is_some() {
+        if found.is_some() {
             state.reviewing_detected_tx_id = Some(tx_id.to_owned());
         }
         (found, has_goals, xfer_idx)
@@ -1206,12 +1383,22 @@ fn open_detected_tx_modal(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>, tx
         return;
     };
 
+    if !tx.is_transfer && !tx.is_incoming {
+        open_detected_expense_dialog(ui, runtime, &tx);
+        return;
+    }
+
     if !has_goals {
         ui.set_show_autodetect_dialog(false);
         ui.set_show_quick_sheet(false);
         ui.set_active_tab(0);
         ui.invoke_open_create_goal_dialog();
-        show_toast(ui, runtime, "Buat target tabungan dulu sebelum mencatat transaksi ✨", 2);
+        show_toast(
+            ui,
+            runtime,
+            "Buat target tabungan dulu sebelum mencatat transaksi ✨",
+            2,
+        );
         return;
     }
 
@@ -1408,6 +1595,13 @@ fn lock_ui_session(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
     ui.set_show_confirm_dialog(false);
     ui.set_show_import_export_dialog(false);
     ui.set_show_autodetect_dialog(false);
+    ui.set_show_wallet_create_dialog(false);
+    ui.set_show_wallet_entry_dialog(false);
+    ui.set_wallet_name_text("".into());
+    ui.set_wallet_entry_amount("".into());
+    ui.set_wallet_entry_note("".into());
+    ui.set_wallet_entry_error("".into());
+    ui.set_wallet_entry_is_detected(false);
     ui.set_show_quick_sheet(false);
     ui.set_is_locked(true);
     ui.global::<Theme>().invoke_dismiss_soft_keyboard();
@@ -1696,7 +1890,10 @@ fn run_app(
             let chosen = (idx.clamp(0, 3)) as u8;
             let (already, dark) = {
                 let state = rt.borrow();
-                (state.store.data.theme_index == chosen, state.store.data.dark_mode)
+                (
+                    state.store.data.theme_index == chosen,
+                    state.store.data.dark_mode,
+                )
             };
             if already {
                 return;
@@ -1731,7 +1928,11 @@ fn run_app(
             show_toast(
                 &ui,
                 &rt,
-                if hidden { "Saldo disamarkan" } else { "Saldo ditampilkan" },
+                if hidden {
+                    "Saldo disamarkan"
+                } else {
+                    "Saldo ditampilkan"
+                },
                 3,
             );
         });
@@ -1915,7 +2116,11 @@ fn run_app(
                 return;
             }
             let today_saved = today_deposited(&state.store.data.entries, Local::now());
-            let rem = state.store.data.daily_mission_target.saturating_sub(today_saved);
+            let rem = state
+                .store
+                .data
+                .daily_mission_target
+                .saturating_sub(today_saved);
             let prefill = if rem > 0 { rem } else { 5_000 };
             ui.set_selected_goal_index(0);
             ui.set_selected_wallet_index(state.store.data.default_wallet.to_index());
@@ -1939,7 +2144,12 @@ fn run_app(
             let active = ordered_active_goals(&state.store.data);
             if active.is_empty() {
                 drop(state);
-                show_toast(&ui, &rt, "Buat target aktif dulu sebelum catat pengeluaran.", 2);
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Buat target aktif dulu sebelum catat pengeluaran.",
+                    2,
+                );
                 return;
             }
             let idx = if goal_id > 0 {
@@ -1973,7 +2183,12 @@ fn run_app(
             let ordered = ordered_active_goals(&state.store.data);
             if ordered.len() < 2 {
                 drop(state);
-                show_toast(&ui, &rt, "Perlu minimal 2 target aktif untuk pindah saldo.", 2);
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Perlu minimal 2 target aktif untuk pindah saldo.",
+                    2,
+                );
                 return;
             }
             let from_idx = ordered.iter().position(|g| g.saved > 0).unwrap_or(0);
@@ -2010,6 +2225,63 @@ fn run_app(
         });
     }
 
+    // Open wallet creation and movement dialogs.
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_open_wallet_create_dialog(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let state = rt.borrow();
+            if state.store.data.wallet_accounts.len() >= MAX_APP_WALLETS {
+                drop(state);
+                show_toast(&ui, &rt, "Untuk sekarang maksimal 3 dompet dulu ya.", 2);
+                return;
+            }
+            let next_label = state.store.data.wallet_accounts.len();
+            drop(state);
+            rt.borrow_mut().reviewing_detected_tx_id = None;
+            ui.set_wallet_name_text(format!("Dompet {next_label}").into());
+            ui.set_wallet_entry_error("".into());
+            ui.set_show_wallet_create_dialog(true);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_open_wallet_entry(move |wallet_index, is_income| {
+            let Some(ui) = weak.upgrade() else { return };
+            let is_general_wallet = {
+                let state = rt.borrow();
+                state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index.max(0) as usize)
+                    .is_some_and(|wallet| wallet.role == WalletRole::General)
+            };
+            if !is_general_wallet {
+                show_toast(&ui, &rt, "Pilih salah satu dompet biasa dulu ya.", 2);
+                return;
+            }
+            rt.borrow_mut().reviewing_detected_tx_id = None;
+            ui.set_selected_wallet_account_index(wallet_index);
+            ui.set_wallet_entry_is_income(is_income);
+            ui.set_wallet_entry_is_detected(false);
+            ui.set_wallet_entry_amount("".into());
+            ui.set_wallet_entry_note("".into());
+            ui.set_wallet_entry_error("".into());
+            ui.set_show_wallet_entry_dialog(true);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        ui.on_close_wallet_entry(move || {
+            rt.borrow_mut().reviewing_detected_tx_id = None;
+        });
+    }
+
     // Open Edit Goal Dialog
     {
         let rt = Rc::clone(&runtime);
@@ -2019,7 +2291,13 @@ fn run_app(
             let (goal_clone, now_secs) = {
                 let mut state = rt.borrow_mut();
                 state.deadline_modified = false;
-                let Some(goal) = state.store.data.goals.iter().find(|g| g.id == goal_id as u64) else {
+                let Some(goal) = state
+                    .store
+                    .data
+                    .goals
+                    .iter()
+                    .find(|g| g.id == goal_id as u64)
+                else {
                     return;
                 };
                 (goal.clone(), now_seconds())
@@ -2058,7 +2336,12 @@ fn run_app(
             let state = rt.borrow();
             if ordered_active_goals(&state.store.data).is_empty() {
                 drop(state);
-                show_toast(&ui, &rt, "Buat minimal satu target aktif terlebih dahulu.", 2);
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Buat minimal satu target aktif terlebih dahulu.",
+                    2,
+                );
                 return;
             }
             ui.set_selected_goal_index(0);
@@ -2258,6 +2541,155 @@ fn run_app(
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
+        ui.on_save_wallet_account(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let raw_name = ui.get_wallet_name_text();
+            let result = {
+                let mut state = rt.borrow_mut();
+                let snapshot = state.store.data.clone();
+                match add_wallet_account(&mut state.store.data, &raw_name) {
+                    Ok(id) => {
+                        let name = state
+                            .store
+                            .data
+                            .wallet_accounts
+                            .iter()
+                            .find(|wallet| wallet.id == id)
+                            .map(|wallet| wallet.name.clone())
+                            .unwrap_or_else(|| raw_name.to_string());
+                        if state.store.save().is_err() {
+                            state.store.data = snapshot;
+                            Err("Dompet belum tersimpan. Coba lagi ya.".to_owned())
+                        } else {
+                            Ok(name)
+                        }
+                    }
+                    Err(err) => Err(err),
+                }
+            };
+            match result {
+                Ok(name) => {
+                    ui.set_show_wallet_create_dialog(false);
+                    ui.set_wallet_name_text("".into());
+                    ui.set_wallet_entry_error("".into());
+                    ui.global::<Theme>().invoke_dismiss_soft_keyboard();
+                    refresh_ui(&ui, &rt.borrow());
+                    show_toast(&ui, &rt, &format!("Dompet {name} siap dipakai."), 0);
+                }
+                Err(err) => ui.set_wallet_entry_error(err.into()),
+            }
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let dismiss_tx_android = platform.dismiss_detected_tx.clone();
+        ui.on_save_wallet_entry(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(amount) = parse_rupiah_input(&ui.get_wallet_entry_amount()) else {
+                ui.set_wallet_entry_error("Masukkan nominal angka yang valid ya.".into());
+                return;
+            };
+            let note = ui.get_wallet_entry_note();
+            let wallet_index = ui.get_selected_wallet_account_index();
+            let is_income = ui.get_wallet_entry_is_income();
+
+            let result = {
+                let mut state = rt.borrow_mut();
+                let Some(wallet) = state
+                    .store
+                    .data
+                    .wallet_accounts
+                    .get(wallet_index.max(0) as usize)
+                    .cloned()
+                    .filter(|wallet| wallet.role == WalletRole::General)
+                else {
+                    ui.set_wallet_entry_error("Pilih dompet biasa yang masih aktif.".into());
+                    return;
+                };
+                let snapshot = state.store.data.clone();
+                if let Err(err) = record_wallet_entry(
+                    &mut state.store.data,
+                    wallet.id,
+                    amount,
+                    is_income,
+                    &note,
+                    now_seconds(),
+                ) {
+                    state.store.data = snapshot;
+                    ui.set_wallet_entry_error(err.into());
+                    return;
+                }
+                if state.store.save().is_err() {
+                    state.store.data = snapshot;
+                    ui.set_wallet_entry_error(
+                        "Perubahan saldo belum tersimpan. Coba lagi ya.".into(),
+                    );
+                    return;
+                }
+                let detected_id = state.reviewing_detected_tx_id.take();
+                if let Some(ref id) = detected_id {
+                    state.detected_txs.retain(|tx| &tx.id != id);
+                }
+                (wallet.name, detected_id)
+            };
+
+            ui.set_show_wallet_entry_dialog(false);
+            ui.set_wallet_entry_amount("".into());
+            ui.set_wallet_entry_note("".into());
+            ui.set_wallet_entry_error("".into());
+            ui.set_wallet_entry_is_detected(false);
+            ui.global::<Theme>().invoke_dismiss_soft_keyboard();
+            if let Some(ref tx_id) = result.1
+                && let Some(ref dismisser) = dismiss_tx_android
+            {
+                dismisser(tx_id);
+            }
+            refresh_ui(&ui, &rt.borrow());
+            let message = if is_income {
+                format!("+{} ditambahkan ke {}.", format_rupiah(amount), result.0)
+            } else {
+                format!("−{} dicatat di {}.", format_rupiah(amount), result.0)
+            };
+            show_toast(&ui, &rt, &message, if is_income { 0 } else { 3 });
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let dismiss_tx_android = platform.dismiss_detected_tx.clone();
+        ui.on_ignore_detected_expense(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let tx_id = {
+                let mut state = rt.borrow_mut();
+                let id = state.reviewing_detected_tx_id.take();
+                if let Some(ref id) = id {
+                    state.detected_txs.retain(|tx| &tx.id != id);
+                }
+                id
+            };
+            if let Some(ref id) = tx_id
+                && let Some(ref dismisser) = dismiss_tx_android
+            {
+                dismisser(id);
+            }
+            ui.set_show_wallet_entry_dialog(false);
+            ui.set_wallet_entry_amount("".into());
+            ui.set_wallet_entry_note("".into());
+            ui.set_wallet_entry_error("".into());
+            ui.set_wallet_entry_is_detected(false);
+            ui.global::<Theme>().invoke_dismiss_soft_keyboard();
+            refresh_ui(&ui, &rt.borrow());
+            show_toast(&ui, &rt, "Transaksi diabaikan.", 3);
+        });
+    }
+
+    // Save Transfer
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
         let dismiss_tx_android = platform.dismiss_detected_tx.clone();
         ui.on_save_transfer(move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -2427,7 +2859,11 @@ fn run_app(
             show_toast(
                 &ui,
                 &rt,
-                if pinned { "Target disematkan ke utama ★" } else { "Semat target dilepas" },
+                if pinned {
+                    "Target disematkan ke utama ★"
+                } else {
+                    "Semat target dilepas"
+                },
                 3,
             );
         });
@@ -2473,7 +2909,8 @@ fn run_app(
             let archived = {
                 let mut state = rt.borrow_mut();
                 let snapshot = state.store.data.clone();
-                let Some(archived) = toggle_archive_goal(&mut state.store.data, goal_id.max(0) as u64)
+                let Some(archived) =
+                    toggle_archive_goal(&mut state.store.data, goal_id.max(0) as u64)
                 else {
                     return;
                 };
@@ -2565,13 +3002,14 @@ fn run_app(
                     .map(|p| p.amount)
                     .unwrap_or(0);
                 let snapshot = state.store.data.clone();
-                let outcome = match execute_recurring_plan(&mut state.store.data, pid, now_seconds()) {
-                    Ok(out) => out,
-                    Err(err) => {
-                        show_toast(&ui, &rt, err, 2);
-                        return;
-                    }
-                };
+                let outcome =
+                    match execute_recurring_plan(&mut state.store.data, pid, now_seconds()) {
+                        Ok(out) => out,
+                        Err(err) => {
+                            show_toast(&ui, &rt, err, 2);
+                            return;
+                        }
+                    };
                 if state.store.save().is_err() {
                     state.store.data = snapshot;
                     show_toast(&ui, &rt, "Gagal menyimpan setoran rutin.", 2);
@@ -2629,7 +3067,11 @@ fn run_app(
             show_toast(
                 &ui,
                 &rt,
-                if active { "Jadwal rutin diaktifkan 📅" } else { "Jadwal rutin dijeda" },
+                if active {
+                    "Jadwal rutin diaktifkan 📅"
+                } else {
+                    "Jadwal rutin dijeda"
+                },
                 3,
             );
         });
@@ -2933,30 +3375,38 @@ fn run_app(
                 let snapshot = state.store.data.clone();
                 let res_msg = match action {
                     PendingConfirm::None => None,
-                    PendingConfirm::DeleteGoal(gid) => match delete_goal(&mut state.store.data, gid) {
-                        Ok(_) => Some(("Target berhasil dihapus".into(), 3)),
-                        Err(e) => {
-                            show_toast(&ui, &rt, e, 2);
-                            return;
+                    PendingConfirm::DeleteGoal(gid) => {
+                        match delete_goal(&mut state.store.data, gid) {
+                            Ok(_) => Some(("Target berhasil dihapus".into(), 3)),
+                            Err(e) => {
+                                show_toast(&ui, &rt, e, 2);
+                                return;
+                            }
                         }
-                    },
-                    PendingConfirm::DeleteEntry(eid) => match delete_entry(&mut state.store.data, eid) {
-                        Ok(_) => Some(("Transaksi dibatalkan & saldo disesuaikan".into(), 3)),
-                        Err(e) => {
-                            show_toast(&ui, &rt, e, 2);
-                            return;
+                    }
+                    PendingConfirm::DeleteEntry(eid) => {
+                        match delete_entry(&mut state.store.data, eid) {
+                            Ok(_) => Some(("Transaksi dibatalkan & saldo disesuaikan".into(), 3)),
+                            Err(e) => {
+                                show_toast(&ui, &rt, e, 2);
+                                return;
+                            }
                         }
-                    },
-                    PendingConfirm::DeletePlan(pid) => match delete_recurring_plan(&mut state.store.data, pid) {
-                        Ok(_) => Some(("Rencana nabung rutin dihapus".into(), 3)),
-                        Err(e) => {
-                            show_toast(&ui, &rt, e, 2);
-                            return;
+                    }
+                    PendingConfirm::DeletePlan(pid) => {
+                        match delete_recurring_plan(&mut state.store.data, pid) {
+                            Ok(_) => Some(("Rencana nabung rutin dihapus".into(), 3)),
+                            Err(e) => {
+                                show_toast(&ui, &rt, e, 2);
+                                return;
+                            }
                         }
-                    },
+                    }
                     PendingConfirm::RestoreBackup(fname) => {
                         match state.store.restore_backup(&export_dir, &fname) {
-                            Ok(count) => Some((format!("Cadangan dipulihkan ({count} target) ✨"), 1)),
+                            Ok(count) => {
+                                Some((format!("Cadangan dipulihkan ({count} target) ✨"), 1))
+                            }
                             Err(e) => {
                                 show_toast(&ui, &rt, &e, 2);
                                 return;
@@ -3305,7 +3755,9 @@ fn run_app(
                             }
                             Err(_) => {
                                 ui.set_import_status_is_error(true);
-                                ui.set_import_status_text("Gagal menulis file JSON cadangan.".into());
+                                ui.set_import_status_text(
+                                    "Gagal menulis file JSON cadangan.".into(),
+                                );
                             }
                         }
                     }
@@ -3708,7 +4160,12 @@ fn run_app(
             }
             ui.set_show_autodetect_dialog(false);
             ui.set_active_tab(0);
-            show_toast(&ui, &rt, "Contoh transaksi muncul di Beranda & Notifikasi ✨", 0);
+            show_toast(
+                &ui,
+                &rt,
+                "Contoh transaksi muncul di Beranda & Notifikasi ✨",
+                0,
+            );
         });
     }
 
@@ -3720,7 +4177,12 @@ fn run_app(
             if let Some(ref handler) = req_post {
                 handler();
             } else if let Some(ui) = weak.upgrade() {
-                show_toast(&ui, &rt, "Izin pop-up notifikasi hanya diperlukan di Android 13+.", 3);
+                show_toast(
+                    &ui,
+                    &rt,
+                    "Izin pop-up notifikasi hanya diperlukan di Android 13+.",
+                    3,
+                );
             }
         });
     }
@@ -3795,20 +4257,25 @@ fn run_app(
         ui.on_review_detected_tx(move |tx_id, as_deposit| {
             let Some(ui) = weak.upgrade() else { return };
             let id_str = tx_id.to_string();
-            let tx_opt = {
+            let (tx_opt, has_goals) = {
                 let mut state = rt.borrow_mut();
-                if ordered_active_goals(&state.store.data).is_empty() {
-                    drop(state);
-                    show_toast(&ui, &rt, "Buat target aktif terlebih dahulu.", 2);
-                    return;
-                }
+                let has_goals = !ordered_active_goals(&state.store.data).is_empty();
                 let found = state.detected_txs.iter().find(|t| t.id == id_str).cloned();
                 if found.is_some() {
                     state.reviewing_detected_tx_id = Some(id_str);
                 }
-                found
+                (found, has_goals)
             };
             let Some(tx) = tx_opt else { return };
+            if !tx.is_transfer && !tx.is_incoming {
+                open_detected_expense_dialog(&ui, &rt, &tx);
+                return;
+            }
+            if !has_goals {
+                rt.borrow_mut().reviewing_detected_tx_id = None;
+                show_toast(&ui, &rt, "Buat target aktif terlebih dahulu.", 2);
+                return;
+            }
             let state = rt.borrow();
             prefill_detected_deposit_or_withdraw(&ui, &state.store.data, &tx, as_deposit);
         });
@@ -3941,13 +4408,22 @@ fn rt_preview_detected(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
 
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
-    if let Err(error) = run_app(storage_path(), backup_dir(), None, None, PlatformOps::default()) {
+    if let Err(error) = run_app(
+        storage_path(),
+        backup_dir(),
+        None,
+        None,
+        PlatformOps::default(),
+    ) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }
 
 #[cfg(target_os = "android")]
-fn call_android_activity_void(app: &slint::android::AndroidApp, method_name: &jni::strings::JNIStr) {
+fn call_android_activity_void(
+    app: &slint::android::AndroidApp,
+    method_name: &jni::strings::JNIStr,
+) {
     use jni::objects::JObject;
     use jni::{JavaVM, jni_sig};
 
@@ -4277,7 +4753,13 @@ fn android_main(app: slint::android::AndroidApp) {
             call_android_activity_void(&app_hide_kbd, jni::jni_str!("requestHideKeyboard"))
         })),
         export_doc: Some(Rc::new(move |name, mime, content| {
-            call_android_activity_str3(&app_export, jni::jni_str!("exportDocument"), name, mime, content)
+            call_android_activity_str3(
+                &app_export,
+                jni::jni_str!("exportDocument"),
+                name,
+                mime,
+                content,
+            )
         })),
         pick_import_doc: Some(Box::new(move || {
             call_android_activity_void(&app_pick, jni::jni_str!("pickImportDocument"))
@@ -4292,13 +4774,19 @@ fn android_main(app: slint::android::AndroidApp) {
             call_android_activity_void(&app_paste, jni::jni_str!("requestClipboardPaste"))
         })),
         fetch_autodetect_json: Some(Rc::new(move || {
-            call_android_activity_ret_string(&app_ad_fetch, jni::jni_str!("getAutoDetectSnapshotJson"))
+            call_android_activity_ret_string(
+                &app_ad_fetch,
+                jni::jni_str!("getAutoDetectSnapshotJson"),
+            )
         })),
         refresh_autodetect: Some(Rc::new(move || {
             call_android_activity_void(&app_ad_refresh, jni::jni_str!("refreshAutoDetectState"))
         })),
         open_notif_settings: Some(Box::new(move || {
-            call_android_activity_void(&app_ad_perm, jni::jni_str!("openNotificationAccessSettings"))
+            call_android_activity_void(
+                &app_ad_perm,
+                jni::jni_str!("openNotificationAccessSettings"),
+            )
         })),
         open_app_info: Some(Box::new(move || {
             call_android_activity_void(&app_ad_info, jni::jni_str!("openAppDetailsSettings"))
@@ -4327,7 +4815,10 @@ fn android_main(app: slint::android::AndroidApp) {
             call_android_activity_void(&app_ad_clear_all, jni::jni_str!("clearAllDetectedTxs"))
         })),
         request_post_notif: Some(Box::new(move || {
-            call_android_activity_void(&app_ad_post_notif, jni::jni_str!("requestPostNotifPermission"))
+            call_android_activity_void(
+                &app_ad_post_notif,
+                jni::jni_str!("requestPostNotifPermission"),
+            )
         })),
         ack_open_detected_tx: Some(Rc::new(move |tx_id| {
             call_android_activity_str1(&app_ad_ack_open, jni::jni_str!("ackOpenDetectedTx"), tx_id)
@@ -4336,7 +4827,13 @@ fn android_main(app: slint::android::AndroidApp) {
             call_android_activity_void(&app_ad_sim, jni::jni_str!("simulateDetectedTx"))
         })),
     };
-    if let Err(error) = run_app(data_path, export_dir, Some(bg_hook), Some(touch_hook), platform) {
+    if let Err(error) = run_app(
+        data_path,
+        export_dir,
+        Some(bg_hook),
+        Some(touch_hook),
+        platform,
+    ) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }

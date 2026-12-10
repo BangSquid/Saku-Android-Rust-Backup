@@ -1,12 +1,21 @@
-# Saku — teman nabung (v0.7.2)
+# Saku — teman nabung (v0.8.0)
 
 Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
 
 ## Unduh APK Android
 
-- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.2-android.apk`, Android 8.0+ / `arm64-v8a`).
+- [Unduh Saku v0.8.0 untuk Android](https://github.com/BangSquid/Saku-teman-nabung/releases/latest/download/Saku-v0.8.0-android.apk) (Android 8.0+ / `arm64-v8a`).
 
-## Pembaruan Utama v0.7.2
+## Pembaruan Utama v0.8.0
+
+- **Logo Saku baru**: ilustrasi bunga matahari dengan dompet dipakai sebagai ikon aplikasi dan identitas di dalam aplikasi.
+- **Dompet tabungan dan dompet harian terpisah**: saldo tabungan mengikuti jumlah target, sedangkan dompet biasa punya catatan saldo masuk/keluar sendiri yang tampil di Riwayat. Total maksimal 3 dompet untuk versi ini.
+- **Konfirmasi transaksi keluar**: transaksi bank/e-wallet yang terdeteksi membuka pilihan untuk mencatatnya sebagai pengeluaran ke dompet biasa atau mengabaikannya.
+- **Keyboard lebih responsif**: menghindari permintaan keyboard ganda saat kolom disentuh.
+- **Beranda lebih ringan**: mode animasi bawaan memakai tingkat ringan; maskot tetap bergerak dan animasi penuh tetap bisa dipilih di Setelan.
+- **Migrasi data otomatis**: file tabungan dari versi lama tetap terbaca dan mendapat dua dompet awal.
+
+## Pembaruan Sebelumnya v0.7.2
 
 - **Notifikasi Sistem Interaktif & Deteksi Pindah Saldo (`myBCA → DANA`)**:
   - Menampilkan heads-up notification native saat transaksi bank/e-wallet terdeteksi (`↔ Pindah Saldo Terdeteksi`, `↓ Dana Masuk Terdeteksi`, `↑ Transaksi Terdeteksi`) dengan tombol aksi langsung `✓ Catat Pindah Saldo` / `✓ Setor ke Saku` / `✓ Catat Transaksi` dan `Abaikan`.
@@ -84,8 +93,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.2-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.8.0-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.7.2-android.apk
+adb install -r dist\Saku-v0.8.0-android.apk
 ```

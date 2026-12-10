@@ -8,6 +8,7 @@ import {
     GoalShareItem,
     RecurringPlanItem,
     WalletStatItem,
+    WalletAccountItem,
     BackupItem,
     BankAppItem,
     DetectedTxItem,
@@ -40,6 +41,8 @@ import {
     ConfirmDialog,
     ImportExportDialog,
     AutoDetectDialog,
+    WalletCreateDialog,
+    WalletEntryDialog,
 } from "dialogs.slint";
 
 export {
@@ -52,6 +55,7 @@ export {
     GoalShareItem,
     RecurringPlanItem,
     WalletStatItem,
+    WalletAccountItem,
     BackupItem,
     BankAppItem,
     DetectedTxItem,
@@ -151,6 +155,8 @@ export component MainWindow inherits Window {
     in-out property <[RecurringPlanItem]> due_plans: [];
     in-out property <[RecurringPlanItem]> recurring_plans: [];
     in-out property <[WalletStatItem]> wallet_stats: [];
+    in-out property <[WalletAccountItem]> wallet_accounts: [];
+    in-out property <bool> can_add_wallet: true;
     in-out property <[BackupItem]> backups: [];
 
     // Security lock & PIN state
@@ -175,6 +181,15 @@ export component MainWindow inherits Window {
     in-out property <bool> show_confirm_dialog: false;
     in-out property <bool> show_import_export_dialog: false;
     in-out property <bool> show_autodetect_dialog: false;
+    in-out property <bool> show_wallet_create_dialog: false;
+    in-out property <bool> show_wallet_entry_dialog: false;
+    in-out property <string> wallet_name_text: "";
+    in-out property <int> selected_wallet_account_index: 1;
+    in-out property <string> wallet_entry_amount: "";
+    in-out property <string> wallet_entry_note: "";
+    in-out property <string> wallet_entry_error: "";
+    in-out property <bool> wallet_entry_is_income: false;
+    in-out property <bool> wallet_entry_is_detected: false;
 
     in property <bool> autodetect_permission_granted: false;
     in property <bool> autodetect_master_enabled: true;
@@ -270,6 +285,9 @@ export component MainWindow inherits Window {
     callback open_withdraw_dialog(int);
     callback open_transfer_dialog();
     callback open_create_goal_dialog();
+    callback open_wallet_create_dialog();
+    callback open_wallet_entry(int, bool);
+    callback close_wallet_entry();
     callback open_edit_goal_dialog(int);
     callback open_plan_dialog();
     callback open_pin_setup_dialog();
@@ -278,6 +296,9 @@ export component MainWindow inherits Window {
     callback save_deposit();
     callback save_withdrawal();
     callback save_transfer();
+    callback save_wallet_account();
+    callback save_wallet_entry();
+    callback ignore_detected_expense();
     callback submit_goal_form();
     callback goal_deadline_changed(int);
     callback toggle_pin_goal(int);
@@ -369,7 +390,9 @@ export component MainWindow inherits Window {
         || root.show_pin_setup_dialog
         || root.show_confirm_dialog
         || root.show_import_export_dialog
-        || root.show_autodetect_dialog;
+        || root.show_autodetect_dialog
+        || root.show_wallet_create_dialog
+        || root.show_wallet_entry_dialog;
     private property <bool> hero_idle_active: root.active_tab == 0
         && !root.touch_interacting
         && !root.any_modal_open
@@ -446,6 +469,23 @@ export component MainWindow inherits Window {
                 return reject;
             }
             if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.show_wallet_entry_dialog) {
+                    root.close_wallet_entry();
+                    root.show_wallet_entry_dialog = false;
+                    root.wallet_entry_amount = "";
+                    root.wallet_entry_note = "";
+                    root.wallet_entry_error = "";
+                    root.wallet_entry_is_detected = false;
+                    root.dismiss_keyboard();
+                    return accept;
+                }
+                if (root.show_wallet_create_dialog) {
+                    root.show_wallet_create_dialog = false;
+                    root.wallet_name_text = "";
+                    root.wallet_entry_error = "";
+                    root.dismiss_keyboard();
+                    return accept;
+                }
                 if (root.show_autodetect_dialog) {
                     root.show_autodetect_dialog = false;
                     root.dismiss_keyboard();
@@ -563,7 +603,7 @@ export component MainWindow inherits Window {
                             y: 3px;
                             width: 34px;
                             height: 34px;
-                            source: @image-url("assets/saku-sunflower.svg");
+                            source: @image-url("assets/saku-logo.png");
                             image-fit: contain;
                         }
                         hdr_mascot_t := TouchArea {
@@ -970,6 +1010,141 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if (root.wallet_accounts.length > 0): VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Dompet kamu";
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.wallet_accounts.length + "/3";
+                                    color: Theme.text_muted;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Flickable {
+                                width: 100%;
+                                height: 130px;
+                                content-width: wallet_row.preferred-width;
+                                content-height: self.height;
+                                interactive: true;
+                                mouse-drag-pan-enabled: true;
+                                wallet_row := HorizontalLayout {
+                                    spacing: 9px;
+                                    for wallet in root.wallet_accounts: Rectangle {
+                                        width: 218px;
+                                        height: 122px;
+                                        border-radius: 20px;
+                                        background: wallet.is_savings ? Theme.accent_soft : Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        VerticalLayout {
+                                            padding: 11px;
+                                            spacing: 5px;
+                                            HorizontalLayout {
+                                                spacing: 7px;
+                                                if (wallet.is_savings): Image {
+                                                    width: 17px;
+                                                    height: 17px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    source: @image-url("assets/saku-logo.png");
+                                                    image-fit: contain;
+                                                }
+                                                if (!wallet.is_savings): Image {
+                                                    width: 17px;
+                                                    height: 17px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    source: @image-url("assets/ui-wallet.svg");
+                                                    colorize: Theme.accent;
+                                                    image-fit: contain;
+                                                }
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: wallet.name;
+                                                    color: Theme.text_primary;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                            Text { text: "SALDO"; color: Theme.text_muted; font-size: 8px; font-weight: 800; letter-spacing: 0.6px; }
+                                            Text {
+                                                text: wallet.amount_text;
+                                                color: Theme.text_primary;
+                                                font-size: 16px;
+                                                font-weight: 800;
+                                                overflow: elide;
+                                            }
+                                            if (wallet.is_savings): SakuButton {
+                                                width: 100%;
+                                                height: 26px;
+                                                font_size: 9px;
+                                                label: "Lihat Tabungan";
+                                                has_shadow: false;
+                                                bg: Theme.primary_btn;
+                                                bg_pressed: Theme.primary_btn_pressed;
+                                                shadow_color: Theme.primary_btn_shadow;
+                                                text_color: Theme.primary_btn_text;
+                                                clicked => { root.navigate(1); }
+                                            }
+                                            if (!wallet.is_savings): HorizontalLayout {
+                                                spacing: 6px;
+                                                SakuButton {
+                                                    horizontal-stretch: 1;
+                                                    height: 26px;
+                                                    font_size: 9px;
+                                                    label: "Tambah";
+                                                    has_shadow: false;
+                                                    bg: Theme.income_bg;
+                                                    bg_pressed: Theme.border;
+                                                    shadow_color: Theme.income_text;
+                                                    text_color: Theme.income_text;
+                                                    clicked => { root.open_wallet_entry(wallet.wallet_index, true); }
+                                                }
+                                                SakuButton {
+                                                    horizontal-stretch: 1;
+                                                    height: 26px;
+                                                    font_size: 9px;
+                                                    label: "Pengeluaran";
+                                                    has_shadow: false;
+                                                    bg: Theme.expense_bg;
+                                                    bg_pressed: Theme.border;
+                                                    shadow_color: Theme.expense_text;
+                                                    text_color: Theme.expense_text;
+                                                    clicked => { root.open_wallet_entry(wallet.wallet_index, false); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (root.can_add_wallet): Rectangle {
+                                        width: 100px;
+                                        height: 122px;
+                                        border-radius: 20px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+                                            Image { width: 23px; height: 23px; source: @image-url("assets/ui-plus.svg"); colorize: Theme.accent; image-fit: contain; }
+                                            Text { text: "Tambah"; color: Theme.accent; font-size: 10px; font-weight: 800; horizontal-alignment: center; }
+                                            Text { text: "Dompet"; color: Theme.text_muted; font-size: 9px; horizontal-alignment: center; }
+                                        }
+                                        TouchArea { mouse-cursor: pointer; clicked => { root.open_wallet_create_dialog(); } }
+                                    }
+                                }
+                            }
+                        }
+
                         // QUICK ACTION PILLS
                         HorizontalLayout {
                             spacing: 8px;
@@ -1156,8 +1331,8 @@ export component MainWindow inherits Window {
                                                 horizontal-stretch: 1;
                                                 height: 32px;
                                                 font_size: 10px;
-                                                label: tx.is_incoming ? "Pilih Target" : "Catat Pakai";
-                                                enabled: root.has_goals;
+                                                label: tx.is_incoming ? "Pilih Target" : "Catat Pengeluaran";
+                                                enabled: tx.is_incoming ? root.has_goals : true;
                                                 bg: Theme.surface;
                                                 bg_pressed: Theme.surface_warm;
                                                 shadow_color: Theme.shadow_card;
@@ -3185,12 +3360,12 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 padding: 14px;
                                 spacing: 12px;
-                                Image { width: 34px; height: 34px; y: (parent.height - self.height) / 2; source: @image-url("assets/saku-sunflower.svg"); image-fit: contain; }
+                                Image { width: 34px; height: 34px; y: (parent.height - self.height) / 2; source: @image-url("assets/saku-logo.png"); image-fit: contain; }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: "Saku · versi 0.7.2"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
+                                    Text { text: "Saku · versi 0.8.0"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
                                     Text { text: "Brankas terenkripsi ChaCha20-Poly1305 · offline-first · native Android."; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
                                 }
                             }
@@ -3639,6 +3814,43 @@ export component MainWindow inherits Window {
         simulate_tx => { root.autodetect_simulate(); }
         request_post_notif => { root.autodetect_request_post_notif(); }
         close => { root.show_autodetect_dialog = false; root.dismiss_keyboard(); }
+    }
+
+    if (root.show_wallet_create_dialog): WalletCreateDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        name_text <=> root.wallet_name_text;
+        error_text: root.wallet_entry_error;
+        close => {
+            root.show_wallet_create_dialog = false;
+            root.wallet_name_text = "";
+            root.wallet_entry_error = "";
+            root.dismiss_keyboard();
+        }
+        submit => { root.save_wallet_account(); }
+    }
+
+    if (root.show_wallet_entry_dialog): WalletEntryDialog {
+        top_inset: root.safe-area-insets.top;
+        bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+        wallets: root.wallet_accounts;
+        wallet_index <=> root.selected_wallet_account_index;
+        amount_text <=> root.wallet_entry_amount;
+        note_text <=> root.wallet_entry_note;
+        error_text: root.wallet_entry_error;
+        is_income: root.wallet_entry_is_income;
+        is_detected: root.wallet_entry_is_detected;
+        close => {
+            root.close_wallet_entry();
+            root.show_wallet_entry_dialog = false;
+            root.wallet_entry_amount = "";
+            root.wallet_entry_note = "";
+            root.wallet_entry_error = "";
+            root.wallet_entry_is_detected = false;
+            root.dismiss_keyboard();
+        }
+        submit => { root.save_wallet_entry(); }
+        ignore_detected => { root.ignore_detected_expense(); }
     }
 
     if (root.is_locked): PinLockOverlay {
