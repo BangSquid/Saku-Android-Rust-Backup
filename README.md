@@ -11,7 +11,7 @@ Aplikasi keuangan pribadi yang **offline-first**, aman, dan ramah pengguna. Anta
 - **Kartu dompet di Beranda**: Dompet Tabungan terpisah dari dompet harian; tambah dompet biasa sampai tiga dompet total. Kartu menampilkan saldo dan pengeluaran bulan ini.
 - **Kustomisasi kartu**: pilih enam tema warna, gambar dari galeri, atau GIF. GIF yang sudah tersimpan di galeri dapat dipakai tanpa internet; pencarian GIPHY bersifat opsional, perlu API key beta gratis milik pengguna, dan menampilkan atribusi GIPHY.
 - **Scan struk atau screenshot**: pilih gambar atau ambil foto, baca saran nominal, toko, dan kategori secara lokal, lalu periksa dan ubah sebelum transaksi disimpan. Pemindaian tidak mengirim gambar ke internet.
-- **Ringkasan statistik**: lihat pengeluaran 7 hari dan bulan ini, kategori, dan filter per dompet.
+- **Ringkasan statistik**: lihat pengeluaran minggu berjalan (Senin–Minggu) dan bulan ini, bagan donat kategori, serta filter per dompet.
 - **Catatan transaksi terdeteksi**: notifikasi transaksi bank/e-wallet menyertakan ringkasan agar mudah ditinjau sebelum dicatat atau diabaikan.
 - **Keyboard dan beranda**: hilangkan reset input keyboard berulang dan kembalikan scroll beranda ke atas saat tab Beranda dipilih lagi.
 - **Logo baru**: ikon bunga matahari-dompet dari Agil dipakai sebagai launcher dan identitas aplikasi.

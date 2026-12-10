@@ -974,7 +974,8 @@ fn build_wallet_category_stats(
     } else {
         None
     };
-    let week_start = now_dt.date_naive() - chrono::Duration::days(6);
+    let week_start = now_dt.date_naive()
+        - chrono::Duration::days(now_dt.weekday().num_days_from_monday() as i64);
     let mut week_total = 0_u64;
     let mut month_total = 0_u64;
     let mut selected_total = 0_u64;
@@ -1005,23 +1006,66 @@ fn build_wallet_category_stats(
         }
     }
 
-    let mut items = categories
+    let mut sorted_categories = categories
         .iter()
         .enumerate()
         .filter(|(_, amount)| **amount > 0)
-        .map(|(index, amount)| CategoryStatItem {
-            label: WALLET_CATEGORY_LABELS[index].into(),
-            amount_text: format_masked(format_rupiah(*amount), hide).into(),
-            percent: if selected_total == 0 {
-                0
+        .map(|(index, amount)| (index, *amount))
+        .collect::<Vec<_>>();
+    sorted_categories.sort_by(|(_, amount_a), (_, amount_b)| amount_b.cmp(amount_a));
+
+    let mut covered_amount = 0_u64;
+    let items = sorted_categories
+        .into_iter()
+        .map(|(index, amount)| {
+            let start = if selected_total == 0 {
+                0.0
             } else {
-                ((*amount as f64 / selected_total as f64) * 100.0).round() as i32
-            },
-            category_index: index as i32,
+                covered_amount as f64 / selected_total as f64
+            };
+            covered_amount = covered_amount.saturating_add(amount);
+            let end = if selected_total == 0 {
+                1.0
+            } else {
+                (covered_amount as f64 / selected_total as f64).min(1.0)
+            };
+            CategoryStatItem {
+                label: WALLET_CATEGORY_LABELS[index].into(),
+                amount_text: format_masked(format_rupiah(amount), hide).into(),
+                percent: if selected_total == 0 {
+                    0
+                } else {
+                    ((amount as f64 / selected_total as f64) * 100.0).round() as i32
+                },
+                category_index: index as i32,
+                chart_path: wallet_category_chart_path(start, end).into(),
+            }
         })
         .collect::<Vec<_>>();
-    items.sort_by(|a, b| b.percent.cmp(&a.percent));
     (items, week_total, month_total)
+}
+
+fn wallet_category_chart_path(start_ratio: f64, end_ratio: f64) -> String {
+    let start_ratio = start_ratio.clamp(0.0, 1.0);
+    let end_ratio = end_ratio.clamp(start_ratio, 1.0);
+    let sweep_degrees = (end_ratio - start_ratio) * 360.0;
+    if sweep_degrees >= 359.999 {
+        return "M 50 2 A 48 48 0 1 1 50 98 A 48 48 0 1 1 50 2 Z M 50 18 A 32 32 0 1 0 50 82 A 32 32 0 1 0 50 18 Z".to_owned();
+    }
+
+    let point = |ratio: f64, radius: f64| {
+        let angle = (ratio * 360.0 - 90.0).to_radians();
+        (50.0 + radius * angle.cos(), 50.0 + radius * angle.sin())
+    };
+    let (outer_start_x, outer_start_y) = point(start_ratio, 48.0);
+    let (outer_end_x, outer_end_y) = point(end_ratio, 48.0);
+    let (inner_end_x, inner_end_y) = point(end_ratio, 32.0);
+    let (inner_start_x, inner_start_y) = point(start_ratio, 32.0);
+    let large_arc = if sweep_degrees > 180.0 { 1 } else { 0 };
+
+    format!(
+        "M {outer_start_x:.3} {outer_start_y:.3} A 48 48 0 {large_arc} 1 {outer_end_x:.3} {outer_end_y:.3} L {inner_end_x:.3} {inner_end_y:.3} A 32 32 0 {large_arc} 0 {inner_start_x:.3} {inner_start_y:.3} Z"
+    )
 }
 
 #[cfg(target_os = "android")]
@@ -2882,7 +2926,9 @@ fn run_app(
                 return;
             };
             if !source_path.starts_with(files_dir.join("giphy")) {
-                ui.set_wallet_gif_status("GIF hasil pencarian tidak tersimpan di folder privat Saku.".into());
+                ui.set_wallet_gif_status(
+                    "GIF hasil pencarian tidak tersimpan di folder privat Saku.".into(),
+                );
                 return;
             }
             let card_art_dir = files_dir.join("card-art");
@@ -3161,7 +3207,9 @@ fn run_app(
                 .wrapping_add(1);
             if path_text.is_empty() {
                 ui.set_receipt_is_scanning(false);
-                ui.set_receipt_scan_status("Foto belum diterima. Coba pilih gambar atau ambil foto lagi.".into());
+                ui.set_receipt_scan_status(
+                    "Foto belum diterima. Coba pilih gambar atau ambil foto lagi.".into(),
+                );
                 return;
             }
             let image_path = PathBuf::from(path_text.as_str());
@@ -3170,15 +3218,10 @@ fn run_app(
             } else {
                 PathBuf::from(preview_path_text.as_str())
             };
-            let path_is_private_receipt = rt
-                .borrow()
-                .export_dir
-                .parent()
-                .is_some_and(|root| {
-                    let receipts_dir = root.join("receipts");
-                    image_path.starts_with(&receipts_dir)
-                        && preview_path.starts_with(receipts_dir)
-                });
+            let path_is_private_receipt = rt.borrow().export_dir.parent().is_some_and(|root| {
+                let receipts_dir = root.join("receipts");
+                image_path.starts_with(&receipts_dir) && preview_path.starts_with(receipts_dir)
+            });
             if !path_is_private_receipt {
                 ui.set_receipt_is_scanning(false);
                 ui.set_receipt_scan_status(
