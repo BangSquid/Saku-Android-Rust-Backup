@@ -30,6 +30,9 @@ import java.util.Arrays;
 public class SakuActivity extends NativeActivity {
     private static final int REQ_EXPORT_DOC = 9001;
     private static final int REQ_IMPORT_DOC = 9002;
+    private static final int REQ_POST_NOTIF = 9003;
+    private static final String PREFS_ACTIVITY = "saku_activity_ui";
+    private static final String KEY_ASKED_POST_NOTIF = "asked_post_notif_once";
     private static final int MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
     private View mInputView;
@@ -74,13 +77,72 @@ public class SakuActivity extends NativeActivity {
         }
         super.onCreate(savedInstanceState);
         attachImeVisibilityWatcher();
+        handleNotificationActionIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationActionIntent(intent);
+    }
+
+    private void handleNotificationActionIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String txId = intent.getStringExtra(SakuBankDetector.EXTRA_NOTIF_TX_ID);
+        int notifId = intent.getIntExtra(SakuBankDetector.EXTRA_NOTIF_ID, 0);
+        if (notifId != 0) {
+            SakuBankDetector.cancelSystemNotification(getApplicationContext(), notifId);
+            intent.removeExtra(SakuBankDetector.EXTRA_NOTIF_ID);
+        }
+        if (txId != null && !txId.trim().isEmpty()) {
+            SakuBankDetector.setPendingOpenTxId(txId);
+            intent.removeExtra(SakuBankDetector.EXTRA_NOTIF_TX_ID);
+            refreshAutoDetectState();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         sInstance = new WeakReference<>(this);
+        if (SakuBankDetector.isNotificationAccessGranted(this)
+                && !SakuBankDetector.isPostNotificationsGranted(this)) {
+            android.content.SharedPreferences sp = getSharedPreferences(PREFS_ACTIVITY, MODE_PRIVATE);
+            if (!sp.getBoolean(KEY_ASKED_POST_NOTIF, false)) {
+                sp.edit().putBoolean(KEY_ASKED_POST_NOTIF, true).apply();
+                requestPostNotifPermission();
+            }
+        }
         refreshAutoDetectState();
+    }
+
+    public void requestPostNotifPermission() {
+        if (Build.VERSION.SDK_INT < 33) {
+            refreshAutoDetectState();
+            return;
+        }
+        runOnUiThread(() -> {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, REQ_POST_NOTIF);
+                } else {
+                    refreshAutoDetectState();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIF) {
+            refreshAutoDetectState();
+        }
     }
 
     public static void notifyAutoDetectChangedFromBackground() {
@@ -104,6 +166,9 @@ public class SakuActivity extends NativeActivity {
 
     public void openNotificationAccessSettings() {
         runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= 33 && !SakuBankDetector.isPostNotificationsGranted(this)) {
+                requestPostNotifPermission();
+            }
             try {
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
             } catch (Exception e) {
@@ -150,7 +215,19 @@ public class SakuActivity extends NativeActivity {
         refreshAutoDetectState();
     }
 
+    public void clearAllDetectedTxs() {
+        SakuBankDetector.clearAllPending(getApplicationContext());
+        refreshAutoDetectState();
+    }
+
+    public void ackOpenDetectedTx(String txId) {
+        SakuBankDetector.ackPendingOpenTxId(txId);
+    }
+
     public void simulateDetectedTx() {
+        if (Build.VERSION.SDK_INT >= 33 && !SakuBankDetector.isPostNotificationsGranted(this)) {
+            requestPostNotifPermission();
+        }
         SakuBankDetector.simulateSampleNotification(getApplicationContext());
         refreshAutoDetectState();
     }

@@ -1,12 +1,22 @@
-# Saku — teman nabung (v0.7.1)
+# Saku — teman nabung (v0.7.2)
 
 Aplikasi tabungan pribadi yang ringan, **offline-first**, aman, dan ramah pengguna. Antarmuka dan logika ditulis dalam **Rust + Slint**; di Android berjalan sebagai native app (`arm64-v8a`, hardware-accelerated Skia renderer) tanpa WebView maupun izin internet.
 
 ## Unduh APK Android
 
-- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.1-android.apk`, Android 8.0+ / `arm64-v8a`).
+- Unduh rilis APK bertanda tangan terbaru (`Saku-v0.7.2-android.apk`, Android 8.0+ / `arm64-v8a`).
 
-## Pembaruan Utama v0.7.0
+## Pembaruan Utama v0.7.2
+
+- **Notifikasi Sistem Interaktif & Deteksi Pindah Saldo (`myBCA → DANA`)**:
+  - Menampilkan heads-up notification native saat transaksi bank/e-wallet terdeteksi (`↔ Pindah Saldo Terdeteksi`, `↓ Dana Masuk Terdeteksi`, `↑ Transaksi Terdeteksi`) dengan tombol aksi langsung `✓ Catat Pindah Saldo` / `✓ Setor ke Saku` / `✓ Catat Transaksi` dan `Abaikan`.
+  - Mendeteksi perpindahan saldo antar-aplikasi secara otomatis baik dari satu notifikasi maupun korelasi dua aplikasi (aplikasi keluar + aplikasi masuk bernominal sama dalam 90 detik).
+- **Gulir Beranda 1:1 Bebas Delay**:
+  - Menggunakan `Flickable` langsung tanpa pembungkus `ScrollView` dan menjeda animasi idle latar saat jari menyentuh/menggulir layar agar Android me-render tiap frame gerakan jari secara instan.
+- **Filter Notifikasi Lebih Ketat (Bebas Riwayat Hantu & Promo)**:
+  - Menolak notifikasi lama di status bar sebelum Saku aktif/diperbarui, migrasi antrean `v2`, serta memblokir notifikasi promo, gratis ongkir, pengiriman paket, PayLater, dan pengingat tagihan belum dibayar.
+
+## Pembaruan Sebelumnya (v0.7.0 – v0.7.1)
 
 - **Auto-Deteksi Transaksi Bank & E-Wallet (Beta · 100% Offline)**:
   - Memindai aplikasi bank, bank digital, e-wallet, dan investasi Indonesia yang **benar-benar terpasang di perangkat Android** (mendukung Android 11–15 `<queries>`), lalu menyajikannya sebagai daftar ceklis interaktif (*Pilih Semua* / *Hapus Semua*).
@@ -74,8 +84,8 @@ Jalankan skrip build otomatis:
 .\build-apk.ps1
 ```
 
-APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.1-android.apk`. Untuk memasang ke ponsel Android via ADB:
+APK rilis bertanda tangan dihasilkan di `dist\Saku-v0.7.2-android.apk`. Untuk memasang ke ponsel Android via ADB:
 
 ```powershell
-adb install -r dist\Saku-v0.7.1-android.apk
+adb install -r dist\Saku-v0.7.2-android.apk
 ```

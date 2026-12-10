@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.saku.simpel"
-    android:versionCode="10"
-    android:versionName="0.7.1">
+    android:versionCode="11"
+    android:versionName="0.7.2">
 
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="35" />
+
+    <!-- Local OS notification posting permission (Android 13+); zero internet permission -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Package visibility (Android 11-15) to detect installed Indonesian banking & e-wallet apps only -->
     <queries>
@@ -95,6 +98,7 @@
         <activity
             android:name="app.saku.simpel.SakuActivity"
             android:label="Saku — Teman Nabung"
+            android:launchMode="singleTop"
             android:configChanges="orientation|keyboard|keyboardHidden|screenSize|screenLayout|smallestScreenSize"
             android:screenOrientation="portrait"
             android:exported="true"
@@ -119,5 +123,9 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name="app.saku.simpel.SakuNotifActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>

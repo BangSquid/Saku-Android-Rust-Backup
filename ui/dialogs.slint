@@ -1545,6 +1545,7 @@ export component ImportExportDialog inherits ModalBackdrop {
 export component AutoDetectDialog inherits ModalBackdrop {
     in property <bool> permission_granted: false;
     in property <bool> master_enabled: true;
+    in property <bool> post_notif_granted: true;
     in property <[BankAppItem]> installed_apps: [];
     in property <int> checked_count: 0;
     in property <int> detected_count: 0;
@@ -1557,6 +1558,7 @@ export component AutoDetectDialog inherits ModalBackdrop {
     callback set_all_apps(bool);
     callback refresh_apps();
     callback simulate_tx();
+    callback request_post_notif();
 
     ScrollView {
         height: min(content.preferred-height, max(220px, root.height - root.top_inset - root.bottom_inset - 34px));
@@ -1689,6 +1691,33 @@ export component AutoDetectDialog inherits ModalBackdrop {
                         font_size: 11px;
                         label: "Aktifkan Akses Notifikasi Android";
                         clicked => { root.open_permission_settings(); }
+                    }
+                }
+            }
+
+            if (root.permission_granted && !root.post_notif_granted): Rectangle {
+                border-radius: 14px;
+                background: Theme.surface_warm;
+                border-width: 1px;
+                border-color: Theme.accent;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Izinkan Saku mengirim pop-up notifikasi transaksi di bilah atas Android.";
+                        color: Theme.text_body;
+                        font-size: 10px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    SakuButton {
+                        width: 84px;
+                        height: 30px;
+                        font_size: 10px;
+                        label: "Izinkan";
+                        clicked => { root.request_post_notif(); }
                     }
                 }
             }

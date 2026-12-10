@@ -52,6 +52,9 @@ struct PlatformOps {
     toggle_bank_app: Option<Box<dyn Fn(&str)>>,
     set_all_bank_apps: Option<Box<dyn Fn(bool)>>,
     dismiss_detected_tx: Option<Rc<dyn Fn(&str)>>,
+    clear_all_detected_txs: Option<Box<dyn Fn()>>,
+    request_post_notif: Option<Box<dyn Fn()>>,
+    ack_open_detected_tx: Option<Rc<dyn Fn(&str)>>,
     simulate_detected_tx: Option<Box<dyn Fn()>>,
 }
 
@@ -76,11 +79,16 @@ struct AppRuntime {
     portal_timer: slint::Timer,
     burst_timer: slint::Timer,
     celeb_timer: slint::Timer,
+    touch_idle_timer: slint::Timer,
+    last_touch_bump: Option<Instant>,
     autodetect_permission: bool,
     autodetect_master: bool,
+    autodetect_post_notif: bool,
     installed_bank_apps: Vec<InstalledBankAppDto>,
     detected_txs: Vec<ParsedBankTx>,
     reviewing_detected_tx_id: Option<String>,
+    pending_open_detected_tx_id: Option<String>,
+    ack_open_detected_tx: Option<Rc<dyn Fn(&str)>>,
 }
 
 fn ordered_active_goals(data: &SavingsData) -> Vec<&Goal> {
@@ -1058,6 +1066,7 @@ fn refresh_ui(ui: &MainWindow, rt: &AppRuntime) {
 fn apply_autodetect_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_autodetect_permission_granted(rt.autodetect_permission);
     ui.set_autodetect_master_enabled(rt.autodetect_master);
+    ui.set_autodetect_post_notif_granted(rt.autodetect_post_notif);
 
     let checked_count = rt.installed_bank_apps.iter().filter(|a| a.checked).count() as i32;
     let app_items: Vec<BankAppItem> = rt
@@ -1092,11 +1101,18 @@ fn apply_autodetect_ui(ui: &MainWindow, rt: &AppRuntime) {
         .iter()
         .take(5)
         .map(|tx| {
-            let prefix = if tx.is_incoming { "+" } else { "−" };
+            let prefix = if tx.is_transfer {
+                "⇄ "
+            } else if tx.is_incoming {
+                "+"
+            } else {
+                "−"
+            };
             let raw_amount = format!("{prefix}{}", format_rupiah(tx.amount));
             DetectedTxItem {
                 id: tx.id.clone().into(),
                 app_name: tx.app_name.clone().into(),
+                route_label: tx.route_label().into(),
                 wallet_label: tx.wallet.label().into(),
                 wallet_index: tx.wallet.to_index(),
                 amount_raw: tx.amount.to_string().into(),
@@ -1104,6 +1120,7 @@ fn apply_autodetect_ui(ui: &MainWindow, rt: &AppRuntime) {
                 summary: tx.summary.clone().into(),
                 time_label: date_time_label(tx.ts_secs, now_dt).into(),
                 is_incoming: tx.is_incoming,
+                is_transfer: tx.is_transfer,
             }
         })
         .collect();
@@ -1112,6 +1129,117 @@ fn apply_autodetect_ui(ui: &MainWindow, rt: &AppRuntime) {
     ui.set_has_detected_txs(count > 0);
     ui.set_detected_tx_count(count);
     ui.set_detected_txs(ModelRc::new(VecModel::from(tx_items)));
+}
+
+fn prefill_detected_deposit_or_withdraw(
+    ui: &MainWindow,
+    data: &SavingsData,
+    tx: &ParsedBankTx,
+    as_deposit: bool,
+) {
+    let active = ordered_active_goals(data);
+    let goal_idx = if as_deposit {
+        0
+    } else {
+        active
+            .iter()
+            .position(|g| !g.locked && g.saved >= tx.amount)
+            .or_else(|| active.iter().position(|g| !g.locked && g.saved > 0))
+            .unwrap_or(0)
+    };
+    ui.set_selected_goal_index(goal_idx as i32);
+    ui.set_selected_wallet_index(tx.wallet.to_index());
+    sync_selected_goal_amounts(ui, data);
+    ui.set_deposit_amount(tx.amount.to_string().into());
+    ui.set_amount_preview(format_rupiah(tx.amount).into());
+    let note_src = if tx.is_transfer {
+        format!("Pindah Saldo · {}", tx.route_label())
+    } else {
+        format!("{} · {}", tx.app_name, tx.summary)
+    };
+    let note: String = note_src.chars().take(48).collect();
+    ui.set_deposit_note(note.into());
+    ui.set_form_error("".into());
+    ui.set_show_autodetect_dialog(false);
+    ui.set_show_quick_sheet(false);
+    if as_deposit {
+        ui.set_show_save_dialog(true);
+    } else {
+        ui.set_show_withdraw_dialog(true);
+    }
+}
+
+fn open_detected_tx_modal(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>, tx_id: &str) {
+    if ui.get_is_locked() {
+        runtime.borrow_mut().pending_open_detected_tx_id = Some(tx_id.to_owned());
+        show_toast(ui, runtime, "Buka kunci PIN untuk mencatat transaksi terdeteksi 🔔", 2);
+        return;
+    }
+
+    let (tx_opt, has_goals, transfer_indices) = {
+        let mut state = runtime.borrow_mut();
+        let active = ordered_active_goals(&state.store.data);
+        let has_goals = !active.is_empty();
+        let found = state.detected_txs.iter().find(|t| t.id == tx_id).cloned();
+        let xfer_idx = if let Some(ref tx) = found
+            && tx.is_transfer
+            && active.len() >= 2
+        {
+            active
+                .iter()
+                .position(|g| !g.locked && g.saved >= tx.amount)
+                .or_else(|| active.iter().position(|g| !g.locked && g.saved > 0))
+                .map(|from_idx| {
+                    let to_idx = if from_idx == 0 { 1 } else { 0 };
+                    (from_idx, to_idx)
+                })
+        } else {
+            None
+        };
+        if has_goals && found.is_some() {
+            state.reviewing_detected_tx_id = Some(tx_id.to_owned());
+        }
+        (found, has_goals, xfer_idx)
+    };
+
+    let Some(tx) = tx_opt else {
+        return;
+    };
+
+    if !has_goals {
+        ui.set_show_autodetect_dialog(false);
+        ui.set_show_quick_sheet(false);
+        ui.set_active_tab(0);
+        ui.invoke_open_create_goal_dialog();
+        show_toast(ui, runtime, "Buat target tabungan dulu sebelum mencatat transaksi ✨", 2);
+        return;
+    }
+
+    ui.set_active_tab(0);
+    if tx.is_transfer {
+        if let Some((from_idx, to_idx)) = transfer_indices {
+            ui.set_show_autodetect_dialog(false);
+            ui.set_show_quick_sheet(false);
+            ui.set_transfer_from_index(from_idx as i32);
+            ui.set_transfer_to_index(to_idx as i32);
+            sync_selected_goal_amounts(ui, &runtime.borrow().store.data);
+            ui.set_deposit_amount(tx.amount.to_string().into());
+            ui.set_amount_preview(format_rupiah(tx.amount).into());
+            let note: String = format!("Pindah Saldo · {}", tx.route_label())
+                .chars()
+                .take(48)
+                .collect();
+            ui.set_deposit_note(note.into());
+            ui.set_form_error("".into());
+            ui.set_show_transfer_dialog(true);
+        } else {
+            let state = runtime.borrow();
+            prefill_detected_deposit_or_withdraw(ui, &state.store.data, &tx, true);
+        }
+    } else {
+        let state = runtime.borrow();
+        prefill_detected_deposit_or_withdraw(ui, &state.store.data, &tx, tx.is_incoming);
+    }
 }
 
 fn ingest_autodetect_snapshot_json(
@@ -1127,14 +1255,27 @@ fn ingest_autodetect_snapshot_json(
         .iter()
         .filter_map(parse_bank_notification)
         .collect();
-    {
+    let open_id = dto.open_tx_id.trim().to_owned();
+    let ack_cb = {
         let mut state = runtime.borrow_mut();
         state.autodetect_permission = dto.permission_granted;
         state.autodetect_master = dto.master_enabled;
+        state.autodetect_post_notif = dto.post_notif_granted;
         state.installed_bank_apps = dto.installed_apps;
         state.detected_txs = parsed;
-    }
+        if open_id.is_empty() {
+            None
+        } else {
+            state.ack_open_detected_tx.clone()
+        }
+    };
     apply_autodetect_ui(ui, &runtime.borrow());
+    if !open_id.is_empty() {
+        if let Some(ref ack) = ack_cb {
+            ack(&open_id);
+        }
+        open_detected_tx_modal(ui, runtime, &open_id);
+    }
 }
 
 fn sync_autodetect_from_platform(
@@ -1274,6 +1415,39 @@ fn lock_ui_session(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
     refresh_ui(ui, &state);
 }
 
+/// Pauses Beranda continuous ambient/mascot idle ticks while the user touches or flings
+/// so Android renders touch-scroll frames immediately instead of waiting for finger release.
+fn bump_touch_interaction(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
+    let now = Instant::now();
+    let Ok(mut state) = runtime.try_borrow_mut() else {
+        return;
+    };
+    if !ui.get_touch_interacting() {
+        ui.set_touch_interacting(true);
+    }
+    let should_restart = state
+        .last_touch_bump
+        .is_none_or(|prev| now.duration_since(prev).as_millis() >= 80);
+    if !should_restart {
+        return;
+    }
+    state.last_touch_bump = Some(now);
+    let weak = ui.as_weak();
+    let rt_weak = Rc::clone(runtime);
+    state.touch_idle_timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_millis(420),
+        move || {
+            if let Ok(mut st) = rt_weak.try_borrow_mut() {
+                st.last_touch_bump = None;
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_touch_interacting(false);
+            }
+        },
+    );
+}
+
 #[cfg(target_os = "android")]
 type BgHookSlot = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
@@ -1287,6 +1461,7 @@ fn run_app(
     path: PathBuf,
     export_dir: PathBuf,
     on_background: Option<BgHookSlot>,
+    on_touch_input: Option<BgHookSlot>,
     platform: PlatformOps,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (store, recovered_from_corrupt) = Store::load(path);
@@ -1366,11 +1541,16 @@ fn run_app(
         portal_timer: slint::Timer::default(),
         burst_timer: slint::Timer::default(),
         celeb_timer: slint::Timer::default(),
+        touch_idle_timer: slint::Timer::default(),
+        last_touch_bump: None,
         autodetect_permission: initial_perm,
         autodetect_master: true,
+        autodetect_post_notif: true,
         installed_bank_apps: initial_bank_apps,
         detected_txs: Vec::new(),
         reviewing_detected_tx_id: None,
+        pending_open_detected_tx_id: None,
+        ack_open_detected_tx: platform.ack_open_detected_tx.clone(),
     }));
 
     let ui = MainWindow::new()?;
@@ -1412,6 +1592,26 @@ fn run_app(
                 lock_ui_session(&ui, &rt_bg);
             }
         }));
+    }
+
+    if let Some(slot) = on_touch_input {
+        let weak_touch = ui.as_weak();
+        let rt_touch = Rc::clone(&runtime);
+        *slot.borrow_mut() = Some(Box::new(move || {
+            if let Some(ui) = weak_touch.upgrade() {
+                bump_touch_interaction(&ui, &rt_touch);
+            }
+        }));
+    }
+
+    {
+        let weak_scroll = ui.as_weak();
+        let rt_scroll = Rc::clone(&runtime);
+        ui.on_user_scrolled(move || {
+            if let Some(ui) = weak_scroll.upgrade() {
+                bump_touch_interaction(&ui, &rt_scroll);
+            }
+        });
     }
 
     if recovered_from_corrupt {
@@ -1768,6 +1968,7 @@ fn run_app(
         let weak = ui.as_weak();
         ui.on_open_transfer_dialog(move || {
             let Some(ui) = weak.upgrade() else { return };
+            rt.borrow_mut().reviewing_detected_tx_id = None;
             let state = rt.borrow();
             let ordered = ordered_active_goals(&state.store.data);
             if ordered.len() < 2 {
@@ -2057,6 +2258,7 @@ fn run_app(
     {
         let rt = Rc::clone(&runtime);
         let weak = ui.as_weak();
+        let dismiss_tx_android = platform.dismiss_detected_tx.clone();
         ui.on_save_transfer(move || {
             let Some(ui) = weak.upgrade() else { return };
             let raw = ui.get_deposit_amount();
@@ -2106,6 +2308,12 @@ fn run_app(
             ui.set_deposit_amount("".into());
             ui.set_deposit_note("".into());
             ui.set_amount_preview("".into());
+            if let Some(tx_id) = rt.borrow_mut().reviewing_detected_tx_id.take() {
+                rt.borrow_mut().detected_txs.retain(|t| t.id != tx_id);
+                if let Some(ref dismisser) = dismiss_tx_android {
+                    dismisser(&tx_id);
+                }
+            }
             refresh_ui(&ui, &rt.borrow());
             show_toast(
                 &ui,
@@ -2596,6 +2804,10 @@ fn run_app(
                         ui.set_import_status_is_error(false);
                         ui.set_show_import_export_dialog(true);
                         handle_import_submit(&ui, &rt);
+                    }
+                    let pending_open_tx = rt.borrow_mut().pending_open_detected_tx_id.take();
+                    if let Some(tx_id) = pending_open_tx {
+                        open_detected_tx_modal(&ui, &rt, &tx_id);
                     }
                 }
                 Err(msg) => {
@@ -3476,15 +3688,18 @@ fn run_app(
                     .map(|a| (a.name.clone(), WalletKind::from_index(a.wallet_index)))
                     .unwrap_or_else(|| ("myBCA".into(), WalletKind::Bank));
                 let sim_id = format!("sim-{}", now_seconds());
+                let dst_name = if app_name == "DANA" { "myBCA" } else { "DANA" };
                 state.detected_txs.insert(
                     0,
                     ParsedBankTx {
                         id: sim_id,
-                        app_name,
+                        app_name: app_name.clone(),
+                        target_app: dst_name.to_owned(),
                         wallet,
-                        amount: 150_000,
-                        is_incoming: true,
-                        summary: "Transfer masuk Rp 150.000 dari rek •••• diterima.".into(),
+                        amount: 600_000,
+                        is_incoming: false,
+                        is_transfer: true,
+                        summary: format!("Top up {dst_name} Rp 600.000 dari {app_name} berhasil."),
                         ts_secs: now_seconds(),
                     },
                 );
@@ -3493,7 +3708,20 @@ fn run_app(
             }
             ui.set_show_autodetect_dialog(false);
             ui.set_active_tab(0);
-            show_toast(&ui, &rt, "Contoh transaksi muncul di Beranda untuk konfirmasi ✨", 0);
+            show_toast(&ui, &rt, "Contoh transaksi muncul di Beranda & Notifikasi ✨", 0);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let rt = Rc::clone(&runtime);
+        let req_post = platform.request_post_notif;
+        ui.on_autodetect_request_post_notif(move || {
+            if let Some(ref handler) = req_post {
+                handler();
+            } else if let Some(ui) = weak.upgrade() {
+                show_toast(&ui, &rt, "Izin pop-up notifikasi hanya diperlukan di Android 13+.", 3);
+            }
         });
     }
 
@@ -3523,7 +3751,7 @@ fn run_app(
                     show_toast(&ui, &rt, "Buat target tabungan aktif dulu ya.", 2);
                     return;
                 };
-                let note: String = format!("{} · {}", tx.app_name, tx.summary)
+                let note: String = format!("{} · {}", tx.route_label(), tx.summary)
                     .chars()
                     .take(48)
                     .collect();
@@ -3581,24 +3809,18 @@ fn run_app(
                 found
             };
             let Some(tx) = tx_opt else { return };
+            let state = rt.borrow();
+            prefill_detected_deposit_or_withdraw(&ui, &state.store.data, &tx, as_deposit);
+        });
+    }
 
-            ui.set_selected_goal_index(0);
-            ui.set_selected_wallet_index(tx.wallet.to_index());
-            sync_selected_goal_amounts(&ui, &rt.borrow().store.data);
-            ui.set_deposit_amount(tx.amount.to_string().into());
-            ui.set_amount_preview(format_rupiah(tx.amount).into());
-            let note: String = format!("{} · {}", tx.app_name, tx.summary)
-                .chars()
-                .take(48)
-                .collect();
-            ui.set_deposit_note(note.into());
-            ui.set_form_error("".into());
-            ui.set_show_autodetect_dialog(false);
-            if as_deposit {
-                ui.set_show_save_dialog(true);
-            } else {
-                ui.set_show_withdraw_dialog(true);
-            }
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        ui.on_open_detected_tx(move |tx_id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let id_str = tx_id.to_string();
+            open_detected_tx_modal(&ui, &rt, &id_str);
         });
     }
 
@@ -3615,6 +3837,21 @@ fn run_app(
             }
             apply_autodetect_ui(&ui, &rt.borrow());
             show_toast(&ui, &rt, "Notifikasi diabaikan.", 3);
+        });
+    }
+
+    {
+        let rt = Rc::clone(&runtime);
+        let weak = ui.as_weak();
+        let clear_all_android = platform.clear_all_detected_txs;
+        ui.on_clear_all_detected_txs(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            rt.borrow_mut().detected_txs.clear();
+            if let Some(ref clearer) = clear_all_android {
+                clearer();
+            }
+            apply_autodetect_ui(&ui, &rt.borrow());
+            show_toast(&ui, &rt, "Semua riwayat deteksi dibersihkan.", 3);
         });
     }
 
@@ -3674,22 +3911,37 @@ fn run_app(
 fn rt_preview_detected(ui: &MainWindow, runtime: &Rc<RefCell<AppRuntime>>) {
     {
         let mut state = runtime.borrow_mut();
-        state.detected_txs = vec![ParsedBankTx {
-            id: "preview-1".into(),
-            app_name: "myBCA".into(),
-            wallet: WalletKind::Bank,
-            amount: 250_000,
-            is_incoming: true,
-            summary: "Transfer masuk Rp 250.000 dari rek •••• berhasil diterima.".into(),
-            ts_secs: now_seconds(),
-        }];
+        state.detected_txs = vec![
+            ParsedBankTx {
+                id: "preview-1".into(),
+                app_name: "myBCA".into(),
+                target_app: "DANA".into(),
+                wallet: WalletKind::Bank,
+                amount: 600_000,
+                is_incoming: false,
+                is_transfer: true,
+                summary: "Top up DANA Rp 600.000 dari myBCA berhasil.".into(),
+                ts_secs: now_seconds(),
+            },
+            ParsedBankTx {
+                id: "preview-2".into(),
+                app_name: "Bank Jago".into(),
+                target_app: String::new(),
+                wallet: WalletKind::Bank,
+                amount: 250_000,
+                is_incoming: true,
+                is_transfer: false,
+                summary: "Transfer masuk Rp 250.000 berhasil diterima.".into(),
+                ts_secs: now_seconds().saturating_sub(120),
+            },
+        ];
     }
     apply_autodetect_ui(ui, &runtime.borrow());
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
-    if let Err(error) = run_app(storage_path(), backup_dir(), None, PlatformOps::default()) {
+    if let Err(error) = run_app(storage_path(), backup_dir(), None, None, PlatformOps::default()) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }
@@ -3971,12 +4223,22 @@ pub extern "system" fn Java_app_saku_simpel_SakuActivity_nativeOnAutoDetectState
 fn android_main(app: slint::android::AndroidApp) {
     let bg_hook: BgHookSlot = Rc::new(RefCell::new(None));
     let hook_listener = Rc::clone(&bg_hook);
+    let touch_hook: BgHookSlot = Rc::new(RefCell::new(None));
+    let touch_listener = Rc::clone(&touch_hook);
     if let Err(error) = slint::android::init_with_event_listener(app.clone(), move |event| {
         use slint::android::android_activity::{MainEvent, PollEvent};
-        if matches!(event, PollEvent::Main(MainEvent::Pause | MainEvent::Stop))
-            && let Some(cb) = hook_listener.borrow().as_ref()
-        {
-            cb();
+        match event {
+            PollEvent::Main(MainEvent::Pause | MainEvent::Stop) => {
+                if let Some(cb) = hook_listener.borrow().as_ref() {
+                    cb();
+                }
+            }
+            PollEvent::Main(MainEvent::InputAvailable) => {
+                if let Some(cb) = touch_listener.borrow().as_ref() {
+                    cb();
+                }
+            }
+            _ => {}
         }
     }) {
         eprintln!("Gagal menyiapkan tampilan Android: {error}");
@@ -4003,6 +4265,9 @@ fn android_main(app: slint::android::AndroidApp) {
     let app_ad_toggle = app.clone();
     let app_ad_all = app.clone();
     let app_ad_dismiss = app.clone();
+    let app_ad_clear_all = app.clone();
+    let app_ad_post_notif = app.clone();
+    let app_ad_ack_open = app.clone();
     let app_ad_sim = app.clone();
     let platform = PlatformOps {
         show_kbd: Some(Box::new(move || {
@@ -4058,11 +4323,20 @@ fn android_main(app: slint::android::AndroidApp) {
         dismiss_detected_tx: Some(Rc::new(move |tx_id| {
             call_android_activity_str1(&app_ad_dismiss, jni::jni_str!("dismissDetectedTx"), tx_id)
         })),
+        clear_all_detected_txs: Some(Box::new(move || {
+            call_android_activity_void(&app_ad_clear_all, jni::jni_str!("clearAllDetectedTxs"))
+        })),
+        request_post_notif: Some(Box::new(move || {
+            call_android_activity_void(&app_ad_post_notif, jni::jni_str!("requestPostNotifPermission"))
+        })),
+        ack_open_detected_tx: Some(Rc::new(move |tx_id| {
+            call_android_activity_str1(&app_ad_ack_open, jni::jni_str!("ackOpenDetectedTx"), tx_id)
+        })),
         simulate_detected_tx: Some(Box::new(move || {
             call_android_activity_void(&app_ad_sim, jni::jni_str!("simulateDetectedTx"))
         })),
     };
-    if let Err(error) = run_app(data_path, export_dir, Some(bg_hook), platform) {
+    if let Err(error) = run_app(data_path, export_dir, Some(bg_hook), Some(touch_hook), platform) {
         eprintln!("Saku gagal dibuka: {error}");
     }
 }

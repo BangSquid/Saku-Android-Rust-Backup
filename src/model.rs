@@ -215,6 +215,12 @@ pub struct RawNotificationEvent {
     pub body: String,
     #[serde(default)]
     pub ts_secs: u64,
+    #[serde(default)]
+    pub amount: u64,
+    #[serde(default)]
+    pub tx_kind: String,
+    #[serde(default)]
+    pub target_app: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -235,6 +241,10 @@ pub struct AutoDetectSnapshotDto {
     pub permission_granted: bool,
     #[serde(default = "default_true")]
     pub master_enabled: bool,
+    #[serde(default = "default_true")]
+    pub post_notif_granted: bool,
+    #[serde(default)]
+    pub open_tx_id: String,
     #[serde(default)]
     pub installed_apps: Vec<InstalledBankAppDto>,
     #[serde(default)]
@@ -245,11 +255,23 @@ pub struct AutoDetectSnapshotDto {
 pub struct ParsedBankTx {
     pub id: String,
     pub app_name: String,
+    pub target_app: String,
     pub wallet: WalletKind,
     pub amount: u64,
     pub is_incoming: bool,
+    pub is_transfer: bool,
     pub summary: String,
     pub ts_secs: u64,
+}
+
+impl ParsedBankTx {
+    pub fn route_label(&self) -> String {
+        if self.is_transfer && !self.target_app.trim().is_empty() {
+            format!("{} → {}", self.app_name, self.target_app.trim())
+        } else {
+            self.app_name.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2629,12 +2651,284 @@ fn contains_secret_or_promo_noise(lower: &str) -> bool {
         "kode pin",
         "pin anda",
         "kode keamanan",
-        "cashback s.d",
-        "diskon s.d",
-        "flash sale",
+        "cvv",
+        "berlaku selama",
+        "promo",
+        "diskon",
+        "cashback",
         "voucher",
+        "kupon",
+        "gratis ongkir",
+        "flash sale",
+        "klaim",
+        "hadiah",
+        "reward",
+        "koin",
+        "tukar poin",
+        "poinku",
+        "check-in",
+        "checkin",
+        "shopee live",
+        "live sale",
+        "live streaming",
+        "keranjang",
+        "checkout",
+        "pesanan",
+        "paket",
+        "kurir",
+        "sedang dikirim",
+        "pengiriman barang",
+        "no. resi",
+        "pinjaman",
+        "paylater",
+        "spaylater",
+        "gopaylater",
+        "dana cicil",
+        "ajukan",
+        "limit hingga",
+        "limit kredit",
+        "aktivasi",
+        "aktifkan",
+        "cicilan mulai",
+        "bunga rendah",
+        "hingga rp",
+        "s.d ",
+        "s/d ",
+        "s.d.",
+        "sampai dengan",
+        "belum dibayar",
+        "menunggu pembayaran",
+        "segera bayar",
+        "batas pembayaran",
+        "jatuh tempo",
+        "jangan lupa bayar",
+        "virtual account dibuat",
+        "kode bayar",
+        "kode pembayaran",
+        "gagal",
+        "dibatalkan",
+        "tidak berhasil",
+        "ditolak",
+        "kedaluwarsa",
+        "expired",
     ];
     BLOCKED.iter().any(|k| lower.contains(k))
+}
+
+fn has_completed_tx_cue(lower: &str) -> bool {
+    const COMPLETED: &[&str] = &[
+        "berhasil",
+        "sukses",
+        "successful",
+        "telah diterima",
+        "diterima",
+        "uang masuk",
+        "dana masuk",
+        "saldo masuk",
+        "transfer masuk",
+        "kiriman uang",
+        "kamu menerima",
+        "anda menerima",
+        "terima uang",
+        "terima saldo",
+        "telah dikirim",
+        "terkirim",
+        "telah dibayar",
+        "pembayaran qris",
+        "mutasi",
+        "kredit",
+        "debit",
+        "dikredit",
+        "didebet",
+        "didebit",
+        "cr ",
+        "db ",
+        "pencairan",
+    ];
+    COMPLETED.iter().any(|k| lower.contains(k))
+}
+
+fn contains_word_ascii(haystack: &str, needle: &str) -> bool {
+    let mut start = 0_usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let before_ok = idx == 0
+            || !haystack[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        let after_ok = end == haystack.len()
+            || !haystack[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn institution_key_for(pkg: &str, app_name: &str) -> &'static str {
+    let both = format!("{} {}", pkg.to_lowercase(), app_name.to_lowercase());
+    if both.contains("shopeepay") || both.contains("shopee") {
+        "shopeepay"
+    } else if both.contains("gopay") || both.contains("gojek") {
+        "gopay"
+    } else if both.contains("dana") {
+        "dana"
+    } else if both.contains("ovo") {
+        "ovo"
+    } else if both.contains("linkaja") {
+        "linkaja"
+    } else if both.contains("flip") {
+        "flip"
+    } else if both.contains("astrapay") {
+        "astrapay"
+    } else if both.contains("doku") {
+        "doku"
+    } else if both.contains("isaku") || both.contains("i.saku") {
+        "isaku"
+    } else if both.contains("blu") || both.contains("bcadigital") || both.contains("bca digital") {
+        "blu"
+    } else if both.contains("sakuku") {
+        "sakuku"
+    } else if both.contains("bca") {
+        "bca"
+    } else if both.contains("jago") {
+        "jago"
+    } else if both.contains("livin") || both.contains("mandiri") {
+        "mandiri"
+    } else if both.contains("brimo") || both.contains("bri") {
+        "bri"
+    } else if both.contains("wondr") || both.contains("bni") {
+        "bni"
+    } else if both.contains("seabank") {
+        "seabank"
+    } else if both.contains("byond") || both.contains("bsi") {
+        "bsi"
+    } else if both.contains("bnc") || both.contains("neobank") {
+        "bnc"
+    } else if both.contains("jenius") {
+        "jenius"
+    } else if both.contains("cimb") || both.contains("octo") {
+        "cimb"
+    } else if both.contains("permata") {
+        "permata"
+    } else if both.contains("superbank") {
+        "superbank"
+    } else if both.contains("saqu") {
+        "saqu"
+    } else if both.contains("allo") {
+        "allobank"
+    } else if both.contains("ocbc") {
+        "ocbc"
+    } else if both.contains("btn") || both.contains("bale") {
+        "btn"
+    } else if both.contains("bibit") {
+        "bibit"
+    } else if both.contains("bareksa") {
+        "bareksa"
+    } else if both.contains("ajaib") {
+        "ajaib"
+    } else if both.contains("stockbit") {
+        "stockbit"
+    } else if both.contains("pluang") {
+        "pluang"
+    } else {
+        ""
+    }
+}
+
+fn detect_counterparty_brand(
+    raw_text: &str,
+    lower_text: &str,
+    source_key: &str,
+) -> Option<(&'static str, &'static str, bool)> {
+    // Disambiguate "DANA" (wallet) vs lowercase "dana" (generic Indonesian "funds").
+    let mentions_dana_wallet = contains_word_ascii(raw_text, "DANA")
+        || [
+            "ke dana",
+            "top up dana",
+            "top-up dana",
+            "topup dana",
+            "saldo dana",
+            "akun dana",
+            "dompet dana",
+            "via dana",
+            "dari dana",
+        ]
+        .iter()
+        .any(|p| contains_word_ascii(lower_text, p));
+
+    if source_key != "dana" && mentions_dana_wallet {
+        let from_source = contains_word_ascii(lower_text, "dari dana")
+            || contains_word_ascii(lower_text, "via dana")
+            || contains_word_ascii(lower_text, "from dana");
+        return Some(("dana", "DANA", from_source));
+    }
+
+    const BRANDS: &[(&str, &str, &str)] = &[
+        ("shopeepay", "ShopeePay", "shopeepay"),
+        ("gopay", "GoPay", "gopay"),
+        ("ovo", "OVO", "ovo"),
+        ("linkaja", "LinkAja", "linkaja"),
+        ("seabank", "SeaBank", "seabank"),
+        ("bank jago", "Bank Jago", "jago"),
+        ("jago", "Bank Jago", "jago"),
+        ("bca digital", "blu", "blu"),
+        ("blu", "blu", "blu"),
+        ("sakuku", "Sakuku", "sakuku"),
+        ("mybca", "myBCA", "bca"),
+        ("bca mobile", "BCA", "bca"),
+        ("klikbca", "BCA", "bca"),
+        ("bca", "BCA", "bca"),
+        ("livin", "Mandiri", "mandiri"),
+        ("mandiri", "Mandiri", "mandiri"),
+        ("brimo", "BRI", "bri"),
+        ("bri", "BRI", "bri"),
+        ("wondr", "BNI", "bni"),
+        ("bni", "BNI", "bni"),
+        ("byond", "BSI", "bsi"),
+        ("bsi", "BSI", "bsi"),
+        ("neobank", "neobank", "bnc"),
+        ("jenius", "Jenius", "jenius"),
+        ("octo mobile", "CIMB Niaga", "cimb"),
+        ("cimb", "CIMB Niaga", "cimb"),
+        ("permatame", "PermataBank", "permata"),
+        ("permata", "PermataBank", "permata"),
+        ("superbank", "Superbank", "superbank"),
+        ("bank saqu", "Bank Saqu", "saqu"),
+        ("allo bank", "Allo Bank", "allobank"),
+        ("allobank", "Allo Bank", "allobank"),
+        ("ocbc", "OCBC", "ocbc"),
+        ("flip", "Flip", "flip"),
+        ("astrapay", "AstraPay", "astrapay"),
+        ("doku", "DOKU", "doku"),
+        ("isaku", "i.saku", "isaku"),
+        ("bibit", "Bibit", "bibit"),
+        ("bareksa", "Bareksa", "bareksa"),
+        ("stockbit", "Stockbit", "stockbit"),
+        ("pluang", "Pluang", "pluang"),
+    ];
+
+    for &(kw, display, key) in BRANDS {
+        if key == source_key || key.is_empty() {
+            continue;
+        }
+        if contains_word_ascii(lower_text, kw) {
+            let from_kw = [
+                format!("dari {kw}"),
+                format!("via {kw}"),
+                format!("from {kw}"),
+            ];
+            let is_source_ref = from_kw.iter().any(|p| contains_word_ascii(lower_text, p));
+            return Some((key, display, is_source_ref));
+        }
+    }
+    None
 }
 
 fn parse_idr_token(token: &str) -> Option<u64> {
@@ -2664,7 +2958,7 @@ fn parse_idr_token(token: &str) -> Option<u64> {
         return None;
     }
     let val = digits.parse::<u64>().ok()?;
-    if (500..=MAX_RUPIAH).contains(&val) {
+    if (1_000..=MAX_RUPIAH).contains(&val) {
         Some(val)
     } else {
         None
@@ -2761,8 +3055,13 @@ pub fn parse_bank_notification(ev: &RawNotificationEvent) -> Option<ParsedBankTx
     if contains_secret_or_promo_noise(&lower) {
         return None;
     }
+    if !has_completed_tx_cue(&lower) {
+        return None;
+    }
 
-    let amount = extract_idr_amount(&combined)?;
+    let amount = extract_idr_amount(&combined)
+        .or_else(|| (ev.amount >= 1_000 && ev.amount <= MAX_RUPIAH).then_some(ev.amount))?;
+
     let incoming_cue = [
         "masuk",
         "diterima",
@@ -2774,6 +3073,7 @@ pub fn parse_bank_notification(ev: &RawNotificationEvent) -> Option<ParsedBankTx
         "isi saldo",
         "kiriman",
         "kredit",
+        "dikredit",
         "cr ",
         "pencairan",
         "bunga",
@@ -2788,29 +3088,58 @@ pub fn parse_bank_notification(ev: &RawNotificationEvent) -> Option<ParsedBankTx
         "transfer keluar",
         "tarik tunai",
         "debit",
+        "didebet",
+        "didebit",
+        "db ",
         "tagihan",
     ]
     .iter()
     .any(|k| lower.contains(k));
-    let is_incoming = incoming_cue && !outgoing_cue;
+    let mut is_incoming = incoming_cue && !outgoing_cue;
+
+    let mut app_name = if ev.app_name.trim().is_empty() {
+        "Bank / E-Wallet".to_owned()
+    } else {
+        ev.app_name.trim().to_owned()
+    };
+    let mut target_app = ev.target_app.trim().to_owned();
+    let mut is_transfer = ev.tx_kind == "transfer" && !target_app.is_empty();
+
+    if !is_transfer {
+        let src_key = institution_key_for(&ev.pkg, &app_name);
+        if let Some((_, brand_label, is_source_ref)) =
+            detect_counterparty_brand(&combined, &lower, src_key)
+        {
+            if is_source_ref && is_incoming {
+                target_app = app_name.clone();
+                app_name = brand_label.to_owned();
+                is_transfer = true;
+            } else {
+                target_app = brand_label.to_owned();
+                is_transfer = true;
+                is_incoming = false;
+            }
+        }
+    } else if ev.tx_kind == "deposit" {
+        is_incoming = true;
+    } else if ev.tx_kind == "expense" {
+        is_incoming = false;
+    }
 
     let collapsed: String = redact_long_digits(&combined)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     let summary: String = collapsed.chars().take(88).collect();
-    let app_name = if ev.app_name.trim().is_empty() {
-        "Bank / E-Wallet".to_owned()
-    } else {
-        ev.app_name.trim().to_owned()
-    };
 
     Some(ParsedBankTx {
         id: ev.id.clone(),
         app_name,
+        target_app,
         wallet: WalletKind::from_index(ev.wallet_index),
         amount,
         is_incoming,
+        is_transfer,
         summary,
         ts_secs: ev.ts_secs,
     })
@@ -3167,6 +3496,7 @@ mod tests {
             title: "Transaksi Masuk".into(),
             body: "Transfer Rp 1.250.000,00 dari rek 123456789012 berhasil diterima.".into(),
             ts_secs: 1_750_000_000,
+            ..Default::default()
         };
         let parsed_bca = parse_bank_notification(&bca).unwrap();
         assert_eq!(parsed_bca.amount, 1_250_000);
@@ -3240,5 +3570,80 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(parse_bank_notification(&promo), None);
+    }
+
+    #[test]
+    fn parses_inter_app_transfer_and_disambiguates_dana_word() {
+        let topup = RawNotificationEvent {
+            id: "t1".into(),
+            pkg: "com.bca.mybca.omni.android".into(),
+            app_name: "myBCA".into(),
+            wallet_index: 1,
+            title: "Top Up Berhasil".into(),
+            body: "Top up DANA Rp 600.000 ke 081234567890 berhasil".into(),
+            ts_secs: 1_750_000_000,
+            ..Default::default()
+        };
+        let parsed = parse_bank_notification(&topup).unwrap();
+        assert!(parsed.is_transfer);
+        assert_eq!(parsed.app_name, "myBCA");
+        assert_eq!(parsed.target_app, "DANA");
+        assert_eq!(parsed.route_label(), "myBCA → DANA");
+        assert_eq!(parsed.amount, 600_000);
+        assert!(!parsed.summary.contains("081234567890"));
+        assert!(parsed.summary.contains("••••"));
+
+        let incoming_via = RawNotificationEvent {
+            id: "t2".into(),
+            pkg: "id.dana".into(),
+            app_name: "DANA".into(),
+            wallet_index: 2,
+            title: "Isi Saldo Berhasil".into(),
+            body: "Berhasil isi saldo Rp 600.000 via myBCA".into(),
+            ts_secs: 1_750_000_001,
+            ..Default::default()
+        };
+        let parsed_via = parse_bank_notification(&incoming_via).unwrap();
+        assert!(parsed_via.is_transfer);
+        assert_eq!(parsed_via.route_label(), "myBCA → DANA");
+        assert_eq!(parsed_via.amount, 600_000);
+
+        // Lowercase "dana masuk" means incoming funds, NOT the DANA e-wallet.
+        let mandiri = RawNotificationEvent {
+            id: "t3".into(),
+            pkg: "id.bmri.livin".into(),
+            app_name: "Livin' by Mandiri".into(),
+            wallet_index: 1,
+            title: "Dana Masuk".into(),
+            body: "Dana masuk Rp 250.000 telah diterima di rekening Anda".into(),
+            ..Default::default()
+        };
+        let parsed_mandiri = parse_bank_notification(&mandiri).unwrap();
+        assert!(!parsed_mandiri.is_transfer);
+        assert!(parsed_mandiri.is_incoming);
+        assert_eq!(parsed_mandiri.target_app, "");
+    }
+
+    #[test]
+    fn rejects_non_transaction_promos_shipping_paylater_and_unpaid_reminders() {
+        let cases = [
+            ("com.shopee.id", "Shopee", "Paket Dikirim", "Pesananmu sedang dikirim kurir COD Rp 125.000"),
+            ("com.shopee.id", "Shopee", "Gratis Ongkir", "Gratis Ongkir Rp0 & Cashback s/d Rp 50.000"),
+            ("com.gojek.app", "Gojek", "GoPayLater", "Aktivasi PayLater limit hingga Rp 20.000.000"),
+            ("id.dana", "DANA", "Menunggu Pembayaran", "Menunggu pembayaran Virtual Account Rp 320.000 sebelum jatuh tempo"),
+            ("com.bca.mybca.omni.android", "myBCA", "Transfer Gagal", "Transfer Rp 100.000 gagal diproses"),
+        ];
+        for (idx, (pkg, app_name, title, body)) in cases.into_iter().enumerate() {
+            let ev = RawNotificationEvent {
+                id: format!("noise-{idx}"),
+                pkg: pkg.into(),
+                app_name: app_name.into(),
+                wallet_index: 2,
+                title: title.into(),
+                body: body.into(),
+                ..Default::default()
+            };
+            assert_eq!(parse_bank_notification(&ev), None, "expected reject for: {title} / {body}");
+        }
     }
 }

@@ -1,4 +1,3 @@
-import { ScrollView } from "std-widgets.slint";
 import {
     Theme,
     GoalItem,
@@ -179,6 +178,7 @@ export component MainWindow inherits Window {
 
     in property <bool> autodetect_permission_granted: false;
     in property <bool> autodetect_master_enabled: true;
+    in property <bool> autodetect_post_notif_granted: true;
     in property <[BankAppItem]> installed_bank_apps: [];
     in property <int> checked_bank_apps_count: 0;
     in property <[DetectedTxItem]> detected_txs: [];
@@ -341,16 +341,21 @@ export component MainWindow inherits Window {
     callback autodetect_set_all_apps(bool);
     callback autodetect_refresh();
     callback autodetect_simulate();
+    callback autodetect_request_post_notif();
     callback confirm_detected_deposit(string);
     callback review_detected_tx(string, bool);
+    callback open_detected_tx(string);
     callback dismiss_detected_tx(string);
+    callback clear_all_detected_txs();
     callback android_autodetect_state(string);
+    callback user_scrolled();
 
     animate startup_progress {
         duration: 480ms;
         easing: ease-out;
     }
 
+    in-out property <bool> touch_interacting: false;
     in-out property <float> nav_direction: 1.0;
     in-out property <float> goal_subtab_dir: 1.0;
     in-out property <float> history_subtab_dir: 1.0;
@@ -366,6 +371,7 @@ export component MainWindow inherits Window {
         || root.show_import_export_dialog
         || root.show_autodetect_dialog;
     private property <bool> hero_idle_active: root.active_tab == 0
+        && !root.touch_interacting
         && !root.any_modal_open
         && !root.is_locked
         && root.virtual-keyboard-size.height <= 0px;
@@ -713,14 +719,27 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // MAIN SCROLL AREA
-            main_scroll := ScrollView {
+            // MAIN SCROLL AREA (direct Flickable eliminates ScrollView wrapper overhead)
+            Rectangle {
                 vertical-stretch: 1;
-                mouse-drag-pan-enabled: true;
+                min-height: 50px;
+                width: 100%;
+                clip: true;
 
-                VerticalLayout {
-                    width: main_scroll.visible-width;
-                    alignment: start;
+                main_scroll := Flickable {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.width;
+                    content-height: max(self.height, main_content.preferred-height);
+                    interactive: true;
+                    mouse-drag-pan-enabled: true;
+                    flicked => { root.user_scrolled(); }
+
+                    main_content := VerticalLayout {
+                        width: main_scroll.width;
+                        alignment: start;
 
                     // ==========================================
                     // TAB 0: BERANDA
@@ -1018,6 +1037,18 @@ export component MainWindow inherits Window {
                                         font-weight: 800;
                                         letter-spacing: 0.6px;
                                         vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: ad_clr_t.pressed ? Theme.border : Theme.expense_bg;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text { text: "Hapus Semua"; color: Theme.expense_text; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                                        }
+                                        ad_clr_t := TouchArea { mouse-cursor: pointer; clicked => { root.clear_all_detected_txs(); } }
                                     }
                                     Rectangle {
                                         height: 24px;
@@ -1047,7 +1078,7 @@ export component MainWindow inherits Window {
                                                 height: 30px;
                                                 y: (parent.height - self.height) / 2;
                                                 border-radius: 10px;
-                                                background: Theme.surface;
+                                                background: tx.is_transfer ? Theme.transfer_bg : Theme.surface;
                                                 border-width: 1px;
                                                 border-color: Theme.border;
                                                 Image {
@@ -1055,8 +1086,8 @@ export component MainWindow inherits Window {
                                                     y: 7px;
                                                     width: 16px;
                                                     height: 16px;
-                                                    source: tx.wallet_index == 2 ? @image-url("assets/ui-wallet.svg") : @image-url("assets/ui-bank.svg");
-                                                    colorize: Theme.accent;
+                                                    source: tx.is_transfer ? @image-url("assets/ui-transfer.svg") : (tx.wallet_index == 2 ? @image-url("assets/ui-wallet.svg") : @image-url("assets/ui-bank.svg"));
+                                                    colorize: tx.is_transfer ? Theme.transfer_text : Theme.accent;
                                                     image-fit: contain;
                                                 }
                                             }
@@ -1065,8 +1096,8 @@ export component MainWindow inherits Window {
                                                 spacing: 1px;
                                                 HorizontalLayout {
                                                     spacing: 6px;
-                                                    Text { text: tx.app_name; color: Theme.text_primary; font-size: 12px; font-weight: 800; vertical-alignment: center; }
-                                                    Text { text: "· " + tx.wallet_label + " · " + tx.time_label; color: Theme.text_muted; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: tx.route_label; color: Theme.text_primary; font-size: 12px; font-weight: 800; vertical-alignment: center; }
+                                                    Text { text: "· " + (tx.is_transfer ? "Pindah Saldo" : tx.wallet_label) + " · " + tx.time_label; color: Theme.text_muted; font-size: 10px; vertical-alignment: center; overflow: elide; }
                                                 }
                                                 Text {
                                                     text: tx.summary;
@@ -1077,7 +1108,7 @@ export component MainWindow inherits Window {
                                             }
                                             Text {
                                                 text: tx.amount_text;
-                                                color: tx.is_incoming ? Theme.income_text : Theme.expense_text;
+                                                color: tx.is_transfer ? Theme.transfer_text : (tx.is_incoming ? Theme.income_text : Theme.expense_text);
                                                 font-size: 12px;
                                                 font-weight: 800;
                                                 vertical-alignment: center;
@@ -1085,7 +1116,31 @@ export component MainWindow inherits Window {
                                         }
                                         HorizontalLayout {
                                             spacing: 6px;
-                                            SakuButton {
+                                            if (tx.is_transfer): SakuButton {
+                                                horizontal-stretch: 1;
+                                                height: 32px;
+                                                font_size: 10px;
+                                                label: "⇄ Catat Pindah";
+                                                enabled: root.has_goals;
+                                                bg: Theme.transfer_bg;
+                                                bg_pressed: Theme.border;
+                                                shadow_color: Theme.transfer_text;
+                                                text_color: Theme.transfer_text;
+                                                clicked => { root.open_detected_tx(tx.id); }
+                                            }
+                                            if (tx.is_transfer): SakuButton {
+                                                horizontal-stretch: 1;
+                                                height: 32px;
+                                                font_size: 10px;
+                                                label: "+ Setor Saku";
+                                                enabled: root.has_goals;
+                                                bg: Theme.income_bg;
+                                                bg_pressed: Theme.border;
+                                                shadow_color: Theme.income_text;
+                                                text_color: Theme.income_text;
+                                                clicked => { root.review_detected_tx(tx.id, true); }
+                                            }
+                                            if (!tx.is_transfer): SakuButton {
                                                 horizontal-stretch: 1;
                                                 height: 32px;
                                                 font_size: 10px;
@@ -1097,7 +1152,7 @@ export component MainWindow inherits Window {
                                                 text_color: Theme.income_text;
                                                 clicked => { root.confirm_detected_deposit(tx.id); }
                                             }
-                                            SakuButton {
+                                            if (!tx.is_transfer): SakuButton {
                                                 horizontal-stretch: 1;
                                                 height: 32px;
                                                 font_size: 10px;
@@ -1737,7 +1792,7 @@ export component MainWindow inherits Window {
                                     progress: root.overall_progress;
                                     fill_color: Theme.accent;
                                     track_color: #ffffff66;
-                                    active: root.active_tab == 1 && !root.any_modal_open && !root.is_locked && root.virtual-keyboard-size.height <= 0px;
+                                    active: root.active_tab == 1 && !root.touch_interacting && !root.any_modal_open && !root.is_locked && root.virtual-keyboard-size.height <= 0px;
                                 }
                             }
                         }
@@ -3135,13 +3190,14 @@ export component MainWindow inherits Window {
                                     horizontal-stretch: 1;
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: "Saku · versi 0.7.1"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
+                                    Text { text: "Saku · versi 0.7.2"; color: Theme.text_primary; font-size: 12px; font-weight: 800; }
                                     Text { text: "Brankas terenkripsi ChaCha20-Poly1305 · offline-first · native Android."; color: Theme.text_muted; font-size: 10px; wrap: word-wrap; }
                                 }
                             }
                         }
                     }
 
+                    }
                 }
             }
 
@@ -3287,8 +3343,10 @@ export component MainWindow inherits Window {
                             opacity: 0.22;
                         }
                         Rectangle {
+                            private property <length> fab_press_y: plus_touch.pressed ? 4px : 0px;
+                            animate fab_press_y { duration: Theme.animations_enabled ? 110ms : 1ms; easing: ease-out; }
                             x: (parent.width - 50px) / 2;
-                            y: plus_touch.pressed ? 8px : (4px + (root.ambient_on ? sin(360deg * root.ambient_med) * 1.4px : 0px));
+                            y: 4px + self.fab_press_y + (!plus_touch.pressed && root.ambient_on ? sin(360deg * root.ambient_med) * 1.4px : 0px);
                             width: 50px;
                             height: 50px;
                             border-radius: 25px;
@@ -3296,7 +3354,6 @@ export component MainWindow inherits Window {
                             drop-shadow-color: Theme.primary_btn_shadow;
                             drop-shadow-blur: 0px;
                             drop-shadow-offset-y: plus_touch.pressed ? 1px : 4px;
-                            animate y { duration: Theme.animations_enabled ? 110ms : 1ms; easing: ease-out; }
                             animate drop-shadow-offset-y { duration: Theme.animations_enabled ? 110ms : 1ms; }
                             Image {
                                 x: 14px;
@@ -3569,6 +3626,7 @@ export component MainWindow inherits Window {
         bottom_inset: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
         permission_granted: root.autodetect_permission_granted;
         master_enabled: root.autodetect_master_enabled;
+        post_notif_granted: root.autodetect_post_notif_granted;
         installed_apps: root.installed_bank_apps;
         checked_count: root.checked_bank_apps_count;
         detected_count: root.detected_tx_count;
@@ -3579,6 +3637,7 @@ export component MainWindow inherits Window {
         set_all_apps(en) => { root.autodetect_set_all_apps(en); }
         refresh_apps => { root.autodetect_refresh(); }
         simulate_tx => { root.autodetect_simulate(); }
+        request_post_notif => { root.autodetect_request_post_notif(); }
         close => { root.show_autodetect_dialog = false; root.dismiss_keyboard(); }
     }
 
